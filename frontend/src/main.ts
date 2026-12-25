@@ -5,6 +5,5 @@ import './css/layout.css'
 import './css/settings.css'
 import './css/model-channels.css'
 import './css/projects.css'
-import './css/workbench.css'
 
 createApp(App).mount('#app')

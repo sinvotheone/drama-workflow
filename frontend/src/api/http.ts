@@ -1,9 +1,8 @@
 export async function request<T>(path: string, method = 'GET', data?: object): Promise<T> {
-  const isFile = data instanceof Blob
   const response = await fetch('/api' + path, {
     method,
-    headers: data ? { 'Content-Type': isFile ? 'application/octet-stream' : 'application/json' } : undefined,
-    body: isFile ? data : data ? JSON.stringify(data) : undefined,
+    headers: data ? { 'Content-Type': 'application/json' } : undefined,
+    body: data ? JSON.stringify(data) : undefined,
   })
   if (response.status === 204) return undefined as T
   const payload = await response.json().catch(() => null)

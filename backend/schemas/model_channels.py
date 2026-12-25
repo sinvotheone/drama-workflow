@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AnyHttpUrl, BaseModel, Field, SecretStr, StringConstraints, field_validator, model_validator
 
-ModelKind = Literal["text", "image", "video"]
+ModelKind = Literal["image", "video"]
 ModelId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
 
 

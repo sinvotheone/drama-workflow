@@ -1,60 +1,37 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from backend.schemas.settings import PromptStage
-from backend.schemas.workflow import WorkspacePosition
-
-MAX_NOVEL_BYTES = 16 * 1024 * 1024
-SourceEncoding = Literal["utf-8", "utf-8-sig", "utf-16", "gb18030"]
+MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 
 
-class ChapterRange(BaseModel):
-    title: Title
-    start_line: int = Field(ge=0)
-    end_line: int = Field(ge=1)
+class ProjectDocument(BaseModel):
+    name: str = Field(min_length=1, max_length=255, pattern=r"(?i)^.+\.(md|txt)$")
+    content: str = Field(min_length=1, max_length=MAX_DOCUMENT_BYTES)
 
-
-class NovelPreview(BaseModel):
-    source: str
-    encoding: SourceEncoding
-    method: Literal["heading", "number", "plain"]
-    chapters: list[ChapterRange]
+    @field_validator("content")
+    @classmethod
+    def validate_document(cls, value: str) -> str:
+        if not value.strip() or "\0" in value or len(value.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+            raise ValueError("文档内容无效")
+        return value
 
 
 class ProjectInput(BaseModel):
     title: Title
-    source_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-    encoding: SourceEncoding
-    source: str = Field(min_length=1, max_length=MAX_NOVEL_BYTES)
-    chapters: list[ChapterRange] = Field(min_length=1)
+    asset: ProjectDocument
+    storyboard: ProjectDocument
 
 
-class ChapterLayout(BaseModel):
-    current_chapter: int = Field(default=0, ge=0)
-    layout_version: int = Field(ge=1)
-    chapters: list[ChapterRange] = Field(min_length=1)
-
-
-class ChapterInfo(ChapterRange):
-    has_script: bool
-    asset_count: int
-    shot_count: int
-    revision: int
-
-
-class ProjectSummary(WorkspacePosition):
+class ProjectSummary(BaseModel):
     id: int
     title: str
-    source_name: str
-    encoding: SourceEncoding
-    char_count: int
-    chapter_count: int
     created_at: str
+    asset_name: str
+    storyboard_name: str
 
 
 class ProjectDetail(ProjectSummary):
-    source: str
-    chapters: list[ChapterInfo]
-    prompt_ids: dict[PromptStage, int]
+    asset_content: str
+    storyboard_content: str

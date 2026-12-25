@@ -1,6 +1,6 @@
 import { request } from './http'
 
-export type ModelKind = 'text' | 'image' | 'video'
+export type ModelKind = 'image' | 'video'
 
 export interface ModelChannel {
   id: number

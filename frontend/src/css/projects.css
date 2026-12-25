@@ -10,89 +10,26 @@
   display: grid; gap: 9px; width: 100%; min-height: 122px; padding: 17px 18px; text-align: left;
   background: #fff; border: 1px solid var(--line); border-radius: 12px; color: var(--ink);
 }
-.project-card:hover { background: #fafafa; border-color: #c8c8c8; }
 .project-card strong { font-size: 16px; overflow-wrap: anywhere; }
 .project-card span { font-size: 13px; color: var(--muted); }
 .project-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.novel-dialog {
-  width: min(1140px, calc(100vw - 32px)); max-height: calc(100dvh - 28px); padding: 0;
-  color: var(--ink); border: 1px solid var(--line); background: #fff; border-radius: 15px;
-  box-shadow: 0 15px 45px #00000022;
+.project-dialog {
+  width: min(500px, calc(100vw - 32px)); padding: clamp(18px, 4vw, 28px); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 16px 52px #0002;
 }
-.novel-dialog::backdrop { background: #00000042; }
-.novel-dialog-preview[open] {
-  display: flex;
-  flex-direction: column;
-  height: min(760px, calc(100dvh - 40px));
+.project-dialog::backdrop { background: #0005; }
+.project-dialog h2 { margin: 0 0 22px; font-size: 21px; }
+.project-dialog .field + .field { margin-top: 18px; }
+.project-dialog input[type=file] { padding: 6px; cursor: pointer; text-overflow: ellipsis; }
+.project-dialog input::file-selector-button {
+  margin-right: 10px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer;
+  background: white; border: 1px solid var(--line); border-radius: 6px;
 }
-.novel-dialog-preview .novel-dialog-heading { flex-shrink: 0; }
-.novel-dialog-preview .novel-dialog-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+.file-note { font-size: 12px; color: var(--muted); line-height: 1.6; }
+.project-submit {
+  min-height: 38px; border: 1px solid #303030; color: #fff; background: #303030;
+  border-radius: 8px; font-size: 13px; font-weight: 600; padding: 8px 15px;
 }
-.novel-dialog-preview .novel-dialog-body > :not(.chapter-preview) { flex-shrink: 0; }
-.novel-dialog-heading {
-  display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
-  padding: 21px 25px; border-bottom: 1px solid var(--line);
-}
-.novel-dialog-heading h2 { margin: 0; font-size: 21px; overflow-wrap: anywhere; }
-.novel-dialog-heading p { margin: 6px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.novel-dialog-body { padding: 20px 25px 24px; }
-.import-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
-.import-title { flex: 1; min-width: min(230px, 100%); }
-.import-hint, .import-count { margin: 13px 0; color: var(--muted); font-size: 13px; }
-.import-count { margin: 0 auto 0 0; }
-.import-controls + .feedback { margin-top: 13px; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.file-picker-label { cursor: pointer; display: inline-flex; align-items: center; }
-.file-picker:focus-visible + .file-picker-label { outline: 2px solid #666; outline-offset: 3px; }
-.file-picker:disabled + .file-picker-label { opacity: .55; cursor: default; }
-
-.chapter-preview {
-  display: grid; grid-template-columns: 215px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
-  flex: 1 0 280px; min-height: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
-}
-.chapter-sidebar {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  border-right: 1px solid var(--line); background: #fafafa;
-}
-.chapter-sidebar-heading { display: flex; justify-content: space-between; align-items: baseline; padding: 14px; font-size: 14px; }
-.chapter-sidebar-heading span { color: var(--muted); font-size: 12px; }
-.chapter-list { flex: 1; min-height: 0; overflow: auto; padding: 0 7px 7px; }
-.chapter-list button {
-  display: grid; text-align: left; gap: 4px; width: 100%; padding: 8px 9px; border-radius: 6px;
-  background: none; border: 0; color: var(--ink); font-size: 13px;
-}
-.chapter-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chapter-list button:hover, .chapter-list button[aria-current] { background: #eaeaea; }
-.chapter-list button small { color: var(--muted); }
-
-.chapter-body { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 13px; }
-.chapter-body > :not(.chapter-lines) { flex-shrink: 0; }
-.chapter-toolbar { display: flex; gap: 9px; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; }
-.chapter-title { flex: 1; min-width: 110px; }
-.chapter-title input, .split-controls input { width: 100%; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); font-size: 13px; }
-.chapter-read-title { overflow-wrap: anywhere; }
-.chapter-actions, .split-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.split-controls { margin-bottom: 10px; }
-.split-controls label { color: var(--muted); font-size: 13px; }
-.split-controls input { width: 92px; margin-inline-start: 5px; }
-.chapter-actions button, .split-controls button, .chapter-pagination button { min-height: 32px; padding: 6px 9px; }
-.chapter-lines { flex: 1; min-height: 0; overflow: auto; padding: 8px 6px; border: 1px solid #ededed; border-radius: 7px; background: #f9f9f9; }
-.chapter-line { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: start; gap: 8px; min-height: 24px; font-size: 13px; line-height: 1.7; }
-.chapter-line-number, .chapter-line button { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; padding-right: 4px; }
-.chapter-line button { background: #eee; border: 0; border-radius: 3px; }
-.chapter-line button[aria-pressed="true"] { color: #fff; background: #555; }
-.chapter-line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.chapter-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 9px; margin-top: 9px; color: var(--muted); font-size: 12px; }
-
-@media (max-width: 700px) {
-  .novel-dialog-heading, .novel-dialog-body { padding-inline: 14px; }
-  .chapter-preview { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); flex-basis: 340px; }
-  .chapter-sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
-  .chapter-list { max-height: 126px; }
-}
+.project-submit:hover:not(:disabled) { background: #444; }
+.project-error { border-left: 3px solid #666; background: #fff; padding: 10px 14px; margin: 0; }

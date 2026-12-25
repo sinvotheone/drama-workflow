@@ -5,7 +5,6 @@ import ModelChannelCard from './ModelChannelCard.vue'
 import ModelChannelEditor from './ModelChannelEditor.vue'
 
 const kinds = [
-  { id: 'text', label: '文本' },
   { id: 'image', label: '图片' },
   { id: 'video', label: '视频' },
 ] as const
@@ -38,7 +37,7 @@ onMounted(async () => {
 function openEditor(channel?: ModelChannel) {
   error.value = ''
   notice.value = ''
-  editor.value = { channel, initialKind: selected.value === 'all' ? 'text' : selected.value }
+  editor.value = { channel, initialKind: selected.value === 'all' ? 'image' : selected.value }
 }
 
 function onSaved(channel: ModelChannel) {

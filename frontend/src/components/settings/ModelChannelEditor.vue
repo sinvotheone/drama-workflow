@@ -119,12 +119,11 @@ function cancel() {
         <div class="field-grid">
           <label class="field">
             <span>渠道名称</span>
-            <input v-model.trim="draft.name" maxlength="100" placeholder="例如 我的文本中转" required>
+            <input v-model.trim="draft.name" maxlength="100" placeholder="例如 我的图片渠道" required>
           </label>
           <label class="field">
             <span>模型类型</span>
             <select v-model="draft.kind">
-              <option value="text">文本</option>
               <option value="image">图片</option>
               <option value="video">视频</option>
             </select>

@@ -6,6 +6,7 @@ def list_channels(db: sqlite3.Connection):
         SELECT c.id, c.name, c.kind, c.base_url, (c.api_key != '') AS has_api_key, m.model
         FROM model_channels c
         LEFT JOIN model_channel_models m ON m.channel_id = c.id
+        WHERE c.kind IN ('image', 'video')
         ORDER BY c.id, m.position
     """)
     channels = {}
@@ -20,7 +21,7 @@ def list_channels(db: sqlite3.Connection):
 
 def get_connection_settings(db: sqlite3.Connection, channel_id: int) -> sqlite3.Row | None:
     return db.execute(
-        "SELECT base_url, api_key FROM model_channels WHERE id = ?",
+        "SELECT base_url, api_key FROM model_channels WHERE id = ? AND kind IN ('image', 'video')",
         (channel_id,),
     ).fetchone()
 
@@ -50,7 +51,7 @@ def update_channel(db: sqlite3.Connection, channel_id: int, *, name: str, kind: 
         row = db.execute("""
             UPDATE model_channels
             SET name = ?, kind = ?, base_url = ?, api_key = COALESCE(NULLIF(?, ''), api_key)
-            WHERE id = ?
+            WHERE id = ? AND kind IN ('image', 'video')
             RETURNING id, name, kind, base_url, (api_key != '') AS has_api_key
         """, (name, kind, base_url, api_key, channel_id)).fetchone()
         if row is None:
@@ -61,5 +62,5 @@ def update_channel(db: sqlite3.Connection, channel_id: int, *, name: str, kind: 
 
 def delete_channel(db: sqlite3.Connection, channel_id: int) -> bool:
     with db:
-        result = db.execute("DELETE FROM model_channels WHERE id = ?", (channel_id,))
+        result = db.execute("DELETE FROM model_channels WHERE id = ? AND kind IN ('image', 'video')", (channel_id,))
     return result.rowcount > 0
