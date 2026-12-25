@@ -2,10 +2,13 @@ import { request } from './http'
 
 export type ModelKind = 'image' | 'video'
 
+export type ProtocolCatalog = Record<ModelKind, { id: string; name: string }[]>
+
 export interface ModelChannel {
   id: number
   name: string
   kind: ModelKind
+  protocol_id: string | null
   base_url: string
   models: string[]
   has_api_key: boolean
@@ -14,6 +17,7 @@ export interface ModelChannel {
 export interface ChannelDraft {
   name: string
   kind: ModelKind
+  protocol_id: string | null
   base_url: string
   models: string[]
   api_key: string
@@ -36,6 +40,7 @@ export interface ProbeResult {
 const base = '/settings/channels'
 
 export const modelChannelsApi = {
+  protocols: () => request<ProtocolCatalog>(base + '/protocols'),
   list: () => request<ModelChannel[]>(base),
   revealKey: (id: number) => request<{ api_key: string }>(base + '/' + id + '/key'),
   create: (draft: ChannelDraft) => request<ModelChannel>(base, 'POST', draft),

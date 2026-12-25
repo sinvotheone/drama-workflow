@@ -2,27 +2,37 @@ from fastapi import APIRouter, HTTPException, Response
 
 from backend.api.dependencies import DatabaseConnection
 from backend.db import model_channels as channel_db
+from backend.protocols.registry import catalog
 from backend.schemas.model_channels import Channel, ChannelInput, ChannelKey, ProbeInput, ProbeResult
 from backend.services.model_connections import probe_models_endpoint
 
 router = APIRouter(prefix="/api/settings/channels")
 
 
+@router.get("/protocols")
+def list_protocols():
+    return catalog()
+
+
 @router.get("", response_model=list[Channel])
 def list_channels(db: DatabaseConnection):
+    """list all channels"""
     return channel_db.list_channels(db)
 
 
 @router.post("", response_model=Channel, status_code=201)
 def create_channel(data: ChannelInput, db: DatabaseConnection):
+    """create channel"""
     return channel_db.create_channel(
-        db, name=data.name, kind=data.kind, base_url=str(data.base_url), models=data.models,
+        db, name=data.name, kind=data.kind, protocol_id=data.protocol_id,
+        base_url=str(data.base_url), models=data.models,
         api_key=data.api_key.get_secret_value().strip(),
     )
 
 
 @router.post("/test", response_model=ProbeResult)
 def test_channel(data: ProbeInput, db: DatabaseConnection):
+    """test /v1/models"""
     saved = None
     if data.channel_id is not None:
         saved = channel_db.get_connection_settings(db, data.channel_id)
@@ -49,7 +59,8 @@ def reveal_channel_key(channel_id: int, response: Response, db: DatabaseConnecti
 @router.put("/{channel_id}", response_model=Channel)
 def update_channel(channel_id: int, data: ChannelInput, db: DatabaseConnection):
     channel = channel_db.update_channel(
-        db, channel_id, name=data.name, kind=data.kind, base_url=str(data.base_url),
+        db, channel_id, name=data.name, kind=data.kind, protocol_id=data.protocol_id,
+        base_url=str(data.base_url),
         models=data.models, api_key=data.api_key.get_secret_value().strip(),
     )
     if channel is None:

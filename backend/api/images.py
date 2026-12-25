@@ -1,0 +1,79 @@
+from typing import Literal
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from backend.api.dependencies import DatabaseConnection
+from backend.protocols.base import ImageParams
+from backend.protocols.gpt_image_json import SIZES
+from backend.services.image_requests import generate_batch, image_channel
+from backend.services.storage import data_dir
+
+router = APIRouter(prefix="/api/projects/{project_id}/assets")
+
+
+class GenerationInput(BaseModel):
+    asset_ids: list[int] = Field(min_length=1, max_length=1000)
+    channel_id: int
+    model: str
+    aspect_ratio: str = "16:9"
+    resolution: Literal["1K", "2K", "4K"] = "2K"
+
+
+@router.post("/generate", status_code=202)
+def generate(project_id: int, options: GenerationInput, db: DatabaseConnection,
+             request: Request, tasks: BackgroundTasks):
+    ids = list(dict.fromkeys(options.asset_ids))
+    if options.aspect_ratio not in SIZES:
+        raise HTTPException(422, "不支持该图片比例")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            protocol, connection = image_channel(db, options.channel_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not db.execute("SELECT 1 FROM model_channel_models WHERE channel_id = ? AND model = ?",
+                          (options.channel_id, options.model)).fetchone():
+            raise HTTPException(422, "请选择该图片渠道已配置的模型")
+        placeholders = ",".join("?" for _ in ids)
+        rows = db.execute(f"""
+            SELECT a.id, a.prompt, a.status, p.storage_path FROM assets a JOIN projects p ON p.id = a.project_id
+            WHERE a.project_id = ? AND a.id IN ({placeholders}) ORDER BY a.position
+        """, (project_id, *ids)).fetchall()
+        if len(rows) != len(ids):
+            raise HTTPException(404, "所选资产不存在或不属于当前项目")
+        if any(row["status"] in ("queued", "generating") for row in rows):
+            raise HTTPException(409, "所选资产已在队列中，请勿重复提交")
+        folder = data_dir(db) / rows[0]["storage_path"]
+        if not (folder / "images").is_dir():
+            raise HTTPException(409, "项目图片目录不存在，请检查项目路径")
+        jobs = [(row["id"], ImageParams(options.model, row["prompt"], options.aspect_ratio,
+                                       options.resolution)) for row in rows]
+        db.executemany("""
+            UPDATE assets SET status = 'queued', generation_error = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        """, [(i,) for i in ids])
+    tasks.add_task(generate_batch, request.app.state.database, folder, protocol, connection, jobs)
+    return {"queued": len(jobs)}
+
+
+@router.get("/progress")
+def progress(project_id: int, db: DatabaseConnection):
+    return [dict(row) for row in db.execute("""
+        SELECT id, status, image_path, generation_error FROM assets WHERE project_id = ?
+    """, (project_id,))]
+
+
+@router.get("/{asset_id}/image")
+def asset_image(project_id: int, asset_id: int, db: DatabaseConnection):
+    row = db.execute("""
+        SELECT storage_path, image_path FROM assets a JOIN projects p ON p.id = a.project_id
+        WHERE a.project_id = ? AND a.id = ?
+    """, (project_id, asset_id)).fetchone()
+    if row and row["image_path"]:
+        folder = data_dir(db) / row["storage_path"]
+        path = (folder / row["image_path"]).resolve()
+        if path.parent == (folder / "images").resolve() and path.is_file():
+            return FileResponse(path, headers={"Cache-Control": "no-cache"})
+    raise HTTPException(404, "未找到资产图片")

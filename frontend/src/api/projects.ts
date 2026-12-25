@@ -27,9 +27,32 @@ export interface AssetPreview {
   }[]
 }
 
-export type ProjectLibrary = AssetPreview & { title: string }
+export type StoredAsset = AssetPreview['assets'][number] & {
+  id: number
+  image_path: string | null
+  status: 'pending' | 'queued' | 'generating' | 'completed' | 'failed'
+  generation_error: string | null
+}
+
+export type ProjectLibrary = Omit<AssetPreview, 'assets'> & {
+  title: string
+  assets: StoredAsset[]
+}
+
+export interface GenerationOptions {
+  channel_id: number
+  model: string
+  resolution: string
+  aspect_ratio: string
+  asset_ids: number[]
+}
+
+type Progress = Pick<StoredAsset, 'id' | 'status' | 'image_path' | 'generation_error'>
 
 export const projectsApi = {
+  generate: (id: number, data: GenerationOptions) =>
+    request<{ queued: number }>(`/projects/${id}/assets/generate`, 'POST', data),
+  progress: (id: number) => request<Progress[]>(`/projects/${id}/assets/progress`),
   storyboard: (id: number) =>
     request<{ title: string; storyboard_name: string; storyboard_content: string }>('/projects/' + id),
   library: (id: number) => request<ProjectLibrary>('/projects/' + id + '/assets'),

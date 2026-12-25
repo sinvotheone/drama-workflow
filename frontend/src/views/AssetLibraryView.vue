@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { projectsApi, type ProjectLibrary } from '../api/projects'
+
+import GenerateDialog from '../components/projects/GenerateDialog.vue'
 
 type Asset = ProjectLibrary['assets'][number]
 const props = defineProps<{ projectId: number }>()
@@ -10,7 +12,7 @@ const categories = [
   { id: 'scene', label: '场景', icon: 'M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6 M17 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z' },
   { id: 'prop', label: '道具', icon: 'M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5' },
 ] as const
-const library = shallowRef<ProjectLibrary>()
+const library = ref<ProjectLibrary>()
 const error = ref('')
 const filter = ref<Asset['type'] | 'all'>('all')
 const search = ref('')
@@ -26,7 +28,7 @@ const groups = computed(() => {
 })
 
 const checkedCodes = ref(new Set<string>())
-const visibleCodes = computed(() => groups.value.flatMap(group => group.items.map(item => item.code)))
+const visibleCodes = computed(() => groups.value.flatMap(group => group.items.filter(item => !busy(item)).map(item => item.code)))
 const allChecked = computed(() => visibleCodes.value.length > 0 &&
   visibleCodes.value.every(code => checkedCodes.value.has(code)))
 
@@ -38,16 +40,56 @@ function toggleAll() {
   }
 }
 
-function startGeneration(asset?: Asset) {
-  const target = asset ? asset.name + '（' + asset.code + '）' : '已选 ' + checkedCodes.value.size + ' 项素材'
-  window.alert(target + '。生图接口尚未接入，未提交任务。')
+const generator = ref<InstanceType<typeof GenerateDialog>>()
+const statuses = { pending: '待生成', queued: '排队中', generating: '生成中', completed: '已生成', failed: '生成失败' }
+const busy = (asset: Asset) => asset.status === 'queued' || asset.status === 'generating'
+const active = computed(() => library.value?.assets.filter(busy).length ?? 0)
+const targets = computed(() => library.value?.assets.filter(a => checkedCodes.value.has(a.code) && !busy(a)) ?? [])
+const progressError = ref('')
+let timer: number | undefined
+let revision = 0
+
+function imageUrl(asset: Asset) {
+  return `/api/projects/${props.projectId}/assets/${asset.id}/image?v=${encodeURIComponent(asset.image_path ?? '')}`
 }
+
+function queued(items: Asset[]) {
+  for (const item of items) {
+    item.status = 'queued'
+    item.generation_error = null
+    checkedCodes.value.delete(item.code)
+  }
+  poll()
+}
+
+function poll() {
+  window.clearTimeout(timer)
+  const version = ++revision
+  if (!active.value) return
+  timer = window.setTimeout(async () => {
+    try {
+      const rows = await projectsApi.progress(props.projectId)
+      if (version !== revision) return
+      const updates = new Map(rows.map(row => [row.id, row]))
+      for (const item of library.value?.assets ?? []) Object.assign(item, updates.get(item.id))
+      progressError.value = ''
+    } catch {
+      if (version === revision) progressError.value = '暂时无法获取生图进度，正在重试…'
+    }
+    if (version === revision) poll()
+  }, 1500)
+}
+onUnmounted(() => {
+  revision++
+  window.clearTimeout(timer)
+})
 
 async function load() {
   error.value = ''
   try {
     library.value = await projectsApi.library(props.projectId)
     emit("title", library.value.title)
+    poll()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '素材库加载失败'
   }
@@ -82,13 +124,14 @@ async function show(asset: Asset) {
         <span class="stats">{{ library.character_count }} 个角色 · {{ library.counts.character }} 种造型
           · {{ library.counts.scene }} 个场景 · {{ library.counts.prop }} 件道具</span>
         <div class="actions">
-          <span class="stats" role="status">已选 {{ checkedCodes.size }} 项</span>
+          <span class="stats" role="status"><template v-if="active">队列剩余 {{ active }} 项 · </template>已选 {{ targets.length }} 项</span>
           <button class="secondary-button" :disabled="!visibleCodes.length" @click="toggleAll">
             {{ allChecked ? '取消全选' : '全选' }}{{ filter !== 'all' || search.trim() ? '当前结果' : '' }}
           </button>
-          <button class="generate" :disabled="!checkedCodes.size" @click="startGeneration()">开始生图</button>
+          <button class="generate" :disabled="!targets.length" @click="generator?.open(targets)">开始生图</button>
         </div>
       </div>
+      <p v-if="progressError" role="alert">{{ progressError }}</p>
       <p v-if="!groups.length" class="message" role="status">没有符合条件的素材</p>
       <section v-for="group in groups" :key="group.id" :class="group.id">
         <h3>
@@ -98,13 +141,14 @@ async function show(asset: Asset) {
         <div class="tiles">
           <article v-for="item in group.items" :key="item.code" class="card">
             <label class="check">
-              <input v-model="checkedCodes" type="checkbox" :value="item.code"
+              <input v-model="checkedCodes" type="checkbox" :disabled="busy(item)" :value="item.code"
                 :aria-label="'选择 ' + item.name + ' ' + item.code">
             </label>
             <button class="tile" :class="{ checked: checkedCodes.has(item.code) }" @click="show(item)" aria-haspopup="dialog">
               <span class="image-space">
-                <span class="status">待生成</span>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="group.icon" /></svg>
+                <span class="status" :class="item.status">{{ statuses[item.status] }}</span>
+                <img v-if="item.image_path" loading="lazy" :src="imageUrl(item)" :alt="item.name">
+                <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path :d="group.icon" /></svg>
               </span>
               <span class="name"><strong>{{ item.name }}</strong><code>{{ item.code }}</code></span>
               <span v-if="item.variant" class="variant">{{ item.variant }}</span>
@@ -119,14 +163,19 @@ async function show(asset: Asset) {
       <template v-if="selected">
         <h2 id="asset-title">{{ selected.name }} <code>{{ selected.code }}</code></h2>
         <span v-if="selected.variant" class="variant">{{ selected.variant }}</span>
+        <p v-if="selected.generation_error" role="alert">{{ selected.generation_error }}</p>
+        <img v-if="selected.image_path" class="preview" :src="imageUrl(selected)" :alt="selected.name">
         <h3>生图提示词</h3>
         <p class="full" tabindex="0">{{ selected.prompt }}</p>
         <div class="form-actions">
           <button class="secondary-button" @click="dialog?.close()">关闭</button>
-          <button class="generate" @click="startGeneration(selected)">开始生图</button>
+          <button class="generate" :disabled="busy(selected)" @click="generator?.open([selected])">
+            {{ busy(selected) ? statuses[selected.status] : selected.image_path ? '重新生图' : '开始生图' }}
+          </button>
         </div>
       </template>
     </dialog>
+    <GenerateDialog ref="generator" :project-id="projectId" @queued="queued" />
   </div>
 </template>
 
@@ -160,6 +209,12 @@ svg { width: 20px; height: 20px; stroke: currentColor; stroke-linecap: round; st
 .tile { width: 100%; height: 100%; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 12px; min-width: 0; gap: 9px; }
 .tile:hover { border-color: #ada9ed; box-shadow: 0 4px 16px #41488610; }
 .image-space { width: 100%; aspect-ratio: 16/8; position: relative; background: #f1f2f8; display: grid; place-items: center; border-radius: 11px; }
+.image-space img { position: absolute; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+.preview { width: 100%; max-height: 42dvh; object-fit: contain; display: block; margin-top: 16px; }
+.status { z-index: 1; }
+.status.generating, .status.queued { color: var(--blue); background: #ecebff; }
+.status.completed { color: #116049; background: #e2f6ec; }
+.status.failed, [role=alert] { color: #ae3434; }
 .scene .image-space { background: #edf4f5; }
 .prop .image-space { background: #f6f3ee; }
 .image-space svg { width: 30px; height: 30px; color: #95a2bc; stroke-width: 1.2; }

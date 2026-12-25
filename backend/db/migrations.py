@@ -1,6 +1,8 @@
 import sqlite3
 
-SCHEMA_VERSION = 9
+from backend.db.assets import import_assets
+
+SCHEMA_VERSION = 12
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -21,7 +23,15 @@ def apply_migrations(db: sqlite3.Connection) -> None:
                     projects_dir TEXT NOT NULL
                 )
             """)
-        db.execute("ALTER TABLE project_documents ADD COLUMN assets_json TEXT")
+        if version < 9:
+            db.execute("ALTER TABLE project_documents ADD COLUMN assets_json TEXT")
+        if version < 10:
+            db.execute("ALTER TABLE model_channels ADD COLUMN protocol_id TEXT")
+            db.execute("UPDATE model_channels SET protocol_id = 'gpt_image_json' WHERE kind = 'image'")
+        if version < 11:
+            _upgrade_to_v11(db)
+        if version < 12:
+            db.execute("ALTER TABLE assets ADD COLUMN generation_error TEXT")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -95,3 +105,34 @@ def _create_tables(db: sqlite3.Connection) -> None:
             PRIMARY KEY (channel_id, model)
         )
     """)
+
+
+def _upgrade_to_v11(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE assets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            asset_code TEXT NOT NULL,
+            asset_type TEXT NOT NULL CHECK (asset_type IN ('scene', 'prop', 'character')),
+            name TEXT NOT NULL,
+            variant TEXT,
+            prompt TEXT NOT NULL,
+            prompt_lines TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            image_path TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (project_id, asset_code),
+            UNIQUE (project_id, position)
+        )
+    """)
+    db.execute("ALTER TABLE project_documents ADD COLUMN asset_error TEXT")
+    projects = db.execute("SELECT project_id FROM project_documents").fetchall()
+    for (project_id,) in projects:
+        source, cached = db.execute("""
+            SELECT CASE WHEN assets_json IS NULL THEN asset_content ELSE '' END, assets_json
+            FROM project_documents WHERE project_id = ?
+        """, (project_id,)).fetchone()
+        import_assets(db, project_id, source, cached)
+    db.execute("ALTER TABLE project_documents DROP COLUMN assets_json")

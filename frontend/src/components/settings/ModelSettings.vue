@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { modelChannelsApi, type ModelChannel, type ModelKind, type ProbeResult } from '../../api/modelChannels'
+import { modelChannelsApi, type ModelChannel, type ModelKind, type ProbeResult, type ProtocolCatalog } from '../../api/modelChannels'
 import ModelChannelCard from './ModelChannelCard.vue'
 import ModelChannelEditor from './ModelChannelEditor.vue'
 
@@ -9,6 +9,7 @@ const kinds = [
   { id: 'video', label: '视频' },
 ] as const
 const channels = ref<ModelChannel[]>([])
+const protocols = ref<ProtocolCatalog>({ image: [], video: [] })
 const selected = ref<ModelKind | 'all'>('all')
 const editor = ref<{ channel?: ModelChannel; initialKind: ModelKind }>()
 const results = reactive(new Map<number, ProbeResult>())
@@ -26,7 +27,9 @@ const visibleGroups = computed(() => groups.value.filter(group =>
 
 onMounted(async () => {
   try {
-    channels.value = await modelChannelsApi.list()
+    const [list, catalog] = await Promise.all([modelChannelsApi.list(), modelChannelsApi.protocols()])
+    channels.value = list
+    protocols.value = catalog
   } catch {
     error.value = '无法读取模型渠道，请检查本地服务后刷新页面。'
   } finally {
@@ -88,7 +91,7 @@ async function remove(channel: ModelChannel) {
     <div class="panel-heading channel-heading">
       <div>
         <h2 id="models-heading">模型服务</h2>
-        <p>每个渠道可配置多个模型 ID。</p>
+        <p>每个渠道使用一种请求协议，可配置多个模型 ID。测试连接只检查模型列表。</p>
       </div>
       <button class="primary-button" type="button" :disabled="loading" @click="openEditor()">＋ 新增渠道</button>
     </div>
@@ -109,12 +112,13 @@ async function remove(channel: ModelChannel) {
         <h3>{{ group.label }}</h3>
         <p v-if="!group.channels.length" class="channel-empty">暂无{{ group.label }}渠道</p>
         <ModelChannelCard v-for="channel in group.channels" :key="channel.id" :channel="channel"
+          :protocol-name="protocols[channel.kind].find(item => item.id === channel.protocol_id)?.name"
           :testing="testing.has(channel.id)" :result="results.get(channel.id)"
           @test="test(channel)" @edit="openEditor(channel)" @remove="remove(channel)" />
       </div>
     </div>
 
-    <ModelChannelEditor v-if="editor" :channel="editor.channel" :initial-kind="editor.initialKind"
+    <ModelChannelEditor v-if="editor" :protocols="protocols" :channel="editor.channel" :initial-kind="editor.initialKind"
       @close="editor = undefined" @saved="onSaved" />
   </section>
 </template>

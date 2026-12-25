@@ -59,5 +59,15 @@ class AssetPreview(BaseModel):
     assets: list[AssetPrompt]
 
 
-class ProjectLibrary(AssetPreview):
+class StoredAsset(AssetPrompt):
+    id: int
+    image_path: str | None
+    status: str
+    generation_error: str | None
+
+
+class ProjectLibrary(BaseModel):
+    counts: AssetCounts
+    character_count: int
+    assets: list[StoredAsset]
     title: str

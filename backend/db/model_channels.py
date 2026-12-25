@@ -3,7 +3,7 @@ import sqlite3
 
 def list_channels(db: sqlite3.Connection):
     rows = db.execute("""
-        SELECT c.id, c.name, c.kind, c.base_url, (c.api_key != '') AS has_api_key, m.model
+        SELECT c.id, c.name, c.kind, c.protocol_id, c.base_url, (c.api_key != '') AS has_api_key, m.model
         FROM model_channels c
         LEFT JOIN model_channel_models m ON m.channel_id = c.id
         WHERE c.kind IN ('image', 'video')
@@ -21,7 +21,7 @@ def list_channels(db: sqlite3.Connection):
 
 def get_connection_settings(db: sqlite3.Connection, channel_id: int) -> sqlite3.Row | None:
     return db.execute(
-        "SELECT base_url, api_key FROM model_channels WHERE id = ? AND kind IN ('image', 'video')",
+        "SELECT kind, protocol_id, base_url, api_key FROM model_channels WHERE id = ? AND kind IN ('image', 'video')",
         (channel_id,),
     ).fetchone()
 
@@ -35,25 +35,25 @@ def _replace_models(db: sqlite3.Connection, channel_id: int, models: list[str]) 
 
 
 def create_channel(db: sqlite3.Connection, *, name: str, kind: str, base_url: str,
-                   models: list[str], api_key: str):
+                   models: list[str], api_key: str, protocol_id: str | None):
     with db:
         row = db.execute("""
-            INSERT INTO model_channels (name, kind, base_url, api_key) VALUES (?, ?, ?, ?)
-            RETURNING id, name, kind, base_url, (api_key != '') AS has_api_key
-        """, (name, kind, base_url, api_key)).fetchone()
+            INSERT INTO model_channels (name, kind, base_url, api_key, protocol_id) VALUES (?, ?, ?, ?, ?)
+            RETURNING id, name, kind, protocol_id, base_url, (api_key != '') AS has_api_key
+        """, (name, kind, base_url, api_key, protocol_id)).fetchone()
         _replace_models(db, row["id"], models)
     return {**dict(row), "models": models}
 
 
 def update_channel(db: sqlite3.Connection, channel_id: int, *, name: str, kind: str,
-                   base_url: str, models: list[str], api_key: str):
+                   base_url: str, models: list[str], api_key: str, protocol_id: str | None):
     with db:
         row = db.execute("""
             UPDATE model_channels
-            SET name = ?, kind = ?, base_url = ?, api_key = COALESCE(NULLIF(?, ''), api_key)
+            SET name = ?, kind = ?, base_url = ?, api_key = COALESCE(NULLIF(?, ''), api_key), protocol_id = ?
             WHERE id = ? AND kind IN ('image', 'video')
-            RETURNING id, name, kind, base_url, (api_key != '') AS has_api_key
-        """, (name, kind, base_url, api_key, channel_id)).fetchone()
+            RETURNING id, name, kind, protocol_id, base_url, (api_key != '') AS has_api_key
+        """, (name, kind, base_url, api_key, protocol_id, channel_id)).fetchone()
         if row is None:
             return None
         _replace_models(db, channel_id, models)

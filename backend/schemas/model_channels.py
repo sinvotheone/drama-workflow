@@ -2,6 +2,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AnyHttpUrl, BaseModel, Field, SecretStr, StringConstraints, field_validator, model_validator
 
+from backend.protocols.registry import resolve_protocol
+
 ModelKind = Literal["image", "video"]
 ModelId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
 
@@ -18,9 +20,15 @@ BaseURL = Annotated[AnyHttpUrl, AfterValidator(validate_base_url)]
 class ChannelInput(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     kind: ModelKind
+    protocol_id: str | None = None
     base_url: BaseURL
     models: list[ModelId] = Field(default_factory=list)
     api_key: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def validate_protocol(self):
+        self.protocol_id = resolve_protocol(self.kind, self.protocol_id)
+        return self
 
     @field_validator("models")
     @classmethod
@@ -32,6 +40,7 @@ class Channel(BaseModel):
     id: int
     name: str
     kind: ModelKind
+    protocol_id: str | None
     base_url: str
     models: list[str]
     has_api_key: bool

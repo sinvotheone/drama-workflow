@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
 from backend.api.dependencies import DatabaseConnection
-from backend.db import projects
+from backend.db import assets, projects
 from backend.schemas.projects import AssetPreview, ProjectDetail, ProjectDocument, ProjectInput, ProjectLibrary, ProjectSummary
 from backend.services.asset_extraction import extract
 
@@ -10,11 +10,13 @@ router = APIRouter(prefix="/api/projects")
 
 @router.get("", response_model=list[ProjectSummary])
 def list_projects(db: DatabaseConnection):
+    """list all"""
     return projects.list_projects(db)
 
 
 @router.post("/asset-preview", response_model=AssetPreview)
 def preview_assets(asset: ProjectDocument):
+    """preview asset json"""
     try:
         return extract(asset.content)
     except ValueError as exc:
@@ -39,15 +41,11 @@ def read_project(project_id: int, db: DatabaseConnection):
 
 @router.get("/{project_id}/assets", response_model=ProjectLibrary)
 def read_assets(project_id: int, db: DatabaseConnection):
-    row = projects.get_library_source(db, project_id)
-    if row is None:
+    """list assets by project"""
+    try:
+        library = assets.get_library(db, project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if library is None:
         raise HTTPException(404, "项目不存在")
-    if row["assets_json"] is None:
-        try:
-            preview = AssetPreview.model_validate(extract(row["source"]))
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        projects.save_library(db, project_id, preview.model_dump_json())
-    else:
-        preview = AssetPreview.model_validate_json(row["assets_json"])
-    return {"title": row["title"], **preview.model_dump()}
+    return library

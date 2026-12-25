@@ -2,7 +2,7 @@
 import type { ModelChannel, ProbeResult } from '../../api/modelChannels'
 import ModelProbeStatus from './ModelProbeStatus.vue'
 
-defineProps<{ channel: ModelChannel; testing: boolean; result?: ProbeResult }>()
+defineProps<{ channel: ModelChannel; protocolName?: string; testing: boolean; result?: ProbeResult }>()
 defineEmits<{ edit: []; test: []; remove: [] }>()
 </script>
 
@@ -11,6 +11,7 @@ defineEmits<{ edit: []; test: []; remove: [] }>()
     <div class="channel-details">
       <div class="channel-name">
         <h4>{{ channel.name }}</h4>
+        <span class="channel-key">{{ protocolName || '未配置协议' }}</span>
         <span v-if="channel.has_api_key" class="channel-key">已配置密钥</span>
       </div>
       <p class="channel-url">{{ channel.base_url }}</p>

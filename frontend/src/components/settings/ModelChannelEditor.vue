@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { modelChannelsApi, type ChannelDraft, type ModelChannel, type ModelKind, type ProbeResult } from '../../api/modelChannels'
+import { modelChannelsApi, type ChannelDraft, type ModelChannel, type ModelKind, type ProbeResult, type ProtocolCatalog } from '../../api/modelChannels'
 import ModelProbeStatus from './ModelProbeStatus.vue'
 
-const props = defineProps<{ channel?: ModelChannel; initialKind: ModelKind }>()
+const props = defineProps<{ channel?: ModelChannel; initialKind: ModelKind; protocols: ProtocolCatalog }>()
 const emit = defineEmits<{ saved: [channel: ModelChannel]; close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 const urlInput = ref<HTMLInputElement | null>(null)
@@ -16,9 +16,16 @@ const probe = ref<ProbeResult>()
 const draft = reactive<ChannelDraft>({
   name: props.channel?.name ?? '',
   kind: props.channel?.kind ?? props.initialKind,
+  protocol_id: props.channel?.protocol_id ?? props.protocols[props.initialKind][0]?.id ?? null,
   base_url: props.channel?.base_url ?? '',
   models: [...(props.channel?.models ?? [])],
   api_key: '',
+})
+
+const available = computed(() => props.protocols[draft.kind])
+watch(() => draft.kind, kind => {
+  draft.protocol_id = (props.channel?.kind === kind ? props.channel.protocol_id : null)
+    ?? available.value[0]?.id ?? null
 })
 
 onMounted(() => dialog.value?.showModal())
@@ -129,6 +136,13 @@ function cancel() {
             </select>
           </label>
         </div>
+        <label class="field">
+          <span>请求协议</span>
+          <select v-model="draft.protocol_id" :disabled="!available.length" :required="!!available.length">
+            <option v-if="!available.length" :value="null">暂无可用协议，可先保存渠道</option>
+            <option v-for="protocol in available" :key="protocol.id" :value="protocol.id">{{ protocol.name }}</option>
+          </select>
+        </label>
         <label class="field">
           <span>Base URL</span>
           <input ref="urlInput" v-model.trim="draft.base_url" type="url" placeholder="https://api.example.com/v1" required>

@@ -1,3 +1,4 @@
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -81,6 +82,23 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(first["assets"][0]["prompt"], "旧书")
             self.assertEqual(client.get(url + "/99/assets").status_code, 404)
 
+    def test_assets_are_written_on_creation_and_owned_by_project(self):
+        card = dict(name="物品.md", content="## 道具\n### PR-01 书\n- 道具生成提示词：旧书")
+        for title in ("甲", "乙"):
+            response = self.client.post("/api/projects", json=dict(title=title, asset=card, storyboard=card))
+            self.assertEqual(response.status_code, 201)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM assets").fetchone()[0], 2)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE assets SET project_id = 1, position = 1 WHERE project_id = 2")
+            db.execute("DELETE FROM projects WHERE id = 1")
+            db.execute("UPDATE assets SET prompt = '新书' WHERE project_id = 2")
+            self.assertEqual(db.execute("SELECT count(*) FROM assets").fetchone()[0], 1)
+            db.commit()
+        item = self.client.get("/api/projects/2/assets").json()["assets"][0]
+        self.assertEqual((item["prompt"], item["status"], item["image_path"]), ("新书", "pending", None))
+        self.assertGreater(item["id"], 0)
+
     def test_storage_settings_apply_only_to_future_projects(self):
         url = "/api/settings/storage"
         root = self.db.parent
@@ -126,6 +144,38 @@ class ProjectTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_v10_migrates_cached_and_uncached_assets_once(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "studio.sqlite3"
+            initialize_database(path)
+            card = """## 角色
+### CH-01 小林
+#### CH-01-V02 小林｜冬衣
+- 完整生图提示词：冬装
+#### CH-01-V01 小林｜夏衣
+- 完整生图提示词：夏装"""
+            with TestClient(create_app(path)) as client:
+                cached = client.post("/api/projects/asset-preview", json=dict(name="a.md", content=card)).text
+            with connect(path) as db:
+                db.executescript("""
+                    DROP TABLE assets;
+                    ALTER TABLE project_documents DROP COLUMN asset_error;
+                    ALTER TABLE project_documents ADD COLUMN assets_json TEXT;
+                    PRAGMA user_version = 10;
+                    INSERT INTO projects (id, title) VALUES (1, '甲'), (2, '乙');
+                """)
+                db.executemany("INSERT INTO project_documents VALUES (?, 'a.md', ?, 'b.md', '分镜', ?)",
+                               [(1, "旧格式", cached), (2, card, None)])
+                db.commit()
+            initialize_database(path)
+            with TestClient(create_app(path)) as client:
+                for project_id in (1, 2):
+                    library = client.get(f"/api/projects/{project_id}/assets").json()
+                    self.assertEqual(library["character_count"], 1)
+                    self.assertEqual(library["counts"]["character"], 2)
+                    self.assertEqual([a["prompt"] for a in library["assets"]], ["冬装", "夏装"])
+                    self.assertEqual(library["assets"][0]["prompt_lines"], [4])
+
     def test_upgrade_preserves_documents_and_channels(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "old.sqlite3"
@@ -145,10 +195,11 @@ class MigrationTests(unittest.TestCase):
             with TestClient(create_app(path)) as client:
                 self.assertEqual(client.get("/api/projects/8").json()["storyboard_content"], "镜头")
                 self.assertEqual((path.parent / "projects/8/documents/storyboard.md").read_text(encoding="utf8"), "镜头")
-                self.assertEqual(client.get("/api/settings/channels").json()[0]["id"], 4)
+                channel = client.get("/api/settings/channels").json()[0]
+                self.assertEqual((channel["id"], channel["protocol_id"]), (4, "gpt_image_json"))
             with connect(path) as db:
                 tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
                 self.assertEqual(tables - {"sqlite_sequence"}, {
-                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings",
+                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings", "assets",
                 })
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
