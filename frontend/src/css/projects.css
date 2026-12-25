@@ -53,3 +53,9 @@
 @media (max-width: 600px) {
   .asset-counts { grid-template-columns: repeat(2, 1fr); }
 }
+
+.project-card:hover { border-color: #a4abd6; box-shadow: 0 4px 16px #2839760c; }
+.project-card .project-link {
+  display: flex; align-items: center; justify-content: space-between; padding-top: 10px;
+  border-top: 1px solid var(--line); color: #5146ce; font-weight: 650;
+}

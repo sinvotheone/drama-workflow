@@ -27,7 +27,12 @@ export interface AssetPreview {
   }[]
 }
 
+export type ProjectLibrary = AssetPreview & { title: string }
+
 export const projectsApi = {
+  storyboard: (id: number) =>
+    request<{ title: string; storyboard_name: string; storyboard_content: string }>('/projects/' + id),
+  library: (id: number) => request<ProjectLibrary>('/projects/' + id + '/assets'),
   previewAssets: (asset: ProjectDocument) => request<AssetPreview>('/projects/asset-preview', 'POST', asset),
   list: () => request<ProjectSummary[]>('/projects'),
   create: (title: string, asset: ProjectDocument, storyboard: ProjectDocument) =>

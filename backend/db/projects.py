@@ -36,3 +36,18 @@ def get_project(db: sqlite3.Connection, project_id: int):
         FROM projects JOIN project_documents ON project_id = id WHERE id = ?
     """, (project_id,)).fetchone()
     return dict(row) | {"storage_path": str(data_dir(db) / row["storage_path"])} if row else None
+
+
+def get_library_source(db: sqlite3.Connection, project_id: int):
+    return db.execute("""
+        SELECT title, assets_json, CASE WHEN assets_json IS NULL THEN asset_content END AS source
+        FROM projects JOIN project_documents ON project_id = id WHERE id = ?
+    """, (project_id,)).fetchone()
+
+
+def save_library(db: sqlite3.Connection, project_id: int, assets_json: str):
+    with db:
+        db.execute("""
+            UPDATE project_documents SET assets_json = ?
+            WHERE project_id = ? AND assets_json IS NULL
+        """, (assets_json, project_id))

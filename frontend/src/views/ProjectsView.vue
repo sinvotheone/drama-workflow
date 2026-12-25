@@ -40,12 +40,13 @@ function onSaved(project: ProjectSummary) {
     </section>
     <ul v-else class="project-grid">
       <li v-for="project in projects" :key="project.id">
-        <article class="project-card">
+        <a class="project-card" :href="'#/projects/' + project.id + '/storyboard'">
           <strong>{{ project.title }}</strong>
           <span class="project-filename" :title="project.asset_name">资产卡 · {{ project.asset_name }}</span>
           <span class="project-filename" :title="project.storyboard_name">分镜提示词 · {{ project.storyboard_name }}</span>
           <span class="project-path">目录 · {{ project.storage_path }}</span>
-        </article>
+          <span class="project-link">进入项目 <b aria-hidden="true">→</b></span>
+        </a>
       </li>
     </ul>
 

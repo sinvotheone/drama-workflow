@@ -1,0 +1,182 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { projectsApi, type ProjectLibrary } from '../api/projects'
+
+type Asset = ProjectLibrary['assets'][number]
+const props = defineProps<{ projectId: number }>()
+const emit = defineEmits<{ title: [value: string] }>()
+const categories = [
+  { id: 'character', label: '角色', icon: 'M5 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z' },
+  { id: 'scene', label: '场景', icon: 'M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6 M17 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z' },
+  { id: 'prop', label: '道具', icon: 'M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5' },
+] as const
+const library = shallowRef<ProjectLibrary>()
+const error = ref('')
+const filter = ref<Asset['type'] | 'all'>('all')
+const search = ref('')
+const dialog = ref<HTMLDialogElement>()
+const selected = ref<Asset>()
+const groups = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  const assets = library.value?.assets ?? []
+  return categories.filter(c => filter.value === 'all' || filter.value === c.id)
+    .map(c => ({ ...c, items: assets.filter(a => a.type === c.id &&
+      [a.name, a.code, a.variant].some(value => value?.toLowerCase().includes(query))) }))
+    .filter(group => group.items.length)
+})
+
+const checkedCodes = ref(new Set<string>())
+const visibleCodes = computed(() => groups.value.flatMap(group => group.items.map(item => item.code)))
+const allChecked = computed(() => visibleCodes.value.length > 0 &&
+  visibleCodes.value.every(code => checkedCodes.value.has(code)))
+
+function toggleAll() {
+  const clear = allChecked.value
+  for (const code of visibleCodes.value) {
+    if (clear) checkedCodes.value.delete(code)
+    else checkedCodes.value.add(code)
+  }
+}
+
+function startGeneration(asset?: Asset) {
+  const target = asset ? asset.name + '（' + asset.code + '）' : '已选 ' + checkedCodes.value.size + ' 项素材'
+  window.alert(target + '。生图接口尚未接入，未提交任务。')
+}
+
+async function load() {
+  error.value = ''
+  try {
+    library.value = await projectsApi.library(props.projectId)
+    emit("title", library.value.title)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '素材库加载失败'
+  }
+}
+onMounted(load)
+
+async function show(asset: Asset) {
+  selected.value = asset
+  await nextTick()
+  dialog.value?.showModal()
+}
+
+</script>
+
+<template>
+  <div class="library">
+    <div v-if="error" role="alert" class="message">
+      <p>{{ error }}</p><button class="secondary-button" @click="load">重新加载</button>
+    </div>
+    <p v-else-if="!library" role="status" class="message">正在加载素材…</p>
+    <template v-else>
+      <div class="toolbar">
+        <h2>素材库 <small>{{ library.assets.length }}</small></h2>
+        <div class="filters" role="group" aria-label="素材分类">
+          <button :aria-pressed="filter === 'all'" @click="filter = 'all'">全部</button>
+          <button v-for="category in categories" :key="category.id" :aria-pressed="filter === category.id"
+            @click="filter = category.id">{{ category.label }}</button>
+        </div>
+        <input v-model="search" type="search" aria-label="搜索素材" placeholder="搜索名称、编号或状态">
+      </div>
+      <div class="batch">
+        <span class="stats">{{ library.character_count }} 个角色 · {{ library.counts.character }} 种造型
+          · {{ library.counts.scene }} 个场景 · {{ library.counts.prop }} 件道具</span>
+        <div class="actions">
+          <span class="stats" role="status">已选 {{ checkedCodes.size }} 项</span>
+          <button class="secondary-button" :disabled="!visibleCodes.length" @click="toggleAll">
+            {{ allChecked ? '取消全选' : '全选' }}{{ filter !== 'all' || search.trim() ? '当前结果' : '' }}
+          </button>
+          <button class="generate" :disabled="!checkedCodes.size" @click="startGeneration()">开始生图</button>
+        </div>
+      </div>
+      <p v-if="!groups.length" class="message" role="status">没有符合条件的素材</p>
+      <section v-for="group in groups" :key="group.id" :class="group.id">
+        <h3>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="group.icon" /></svg>
+          {{ group.label }} <small>{{ group.items.length }}</small>
+        </h3>
+        <div class="tiles">
+          <article v-for="item in group.items" :key="item.code" class="card">
+            <label class="check">
+              <input v-model="checkedCodes" type="checkbox" :value="item.code"
+                :aria-label="'选择 ' + item.name + ' ' + item.code">
+            </label>
+            <button class="tile" :class="{ checked: checkedCodes.has(item.code) }" @click="show(item)" aria-haspopup="dialog">
+              <span class="image-space">
+                <span class="status">待生成</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="group.icon" /></svg>
+              </span>
+              <span class="name"><strong>{{ item.name }}</strong><code>{{ item.code }}</code></span>
+              <span v-if="item.variant" class="variant">{{ item.variant }}</span>
+              <span class="prompt">{{ item.prompt }}</span>
+              <span class="more">查看完整生图提示词 <span aria-hidden="true">↗</span></span>
+            </button>
+          </article>
+        </div>
+      </section>
+    </template>
+    <dialog ref="dialog" aria-labelledby="asset-title" @close="selected = undefined">
+      <template v-if="selected">
+        <h2 id="asset-title">{{ selected.name }} <code>{{ selected.code }}</code></h2>
+        <span v-if="selected.variant" class="variant">{{ selected.variant }}</span>
+        <h3>生图提示词</h3>
+        <p class="full" tabindex="0">{{ selected.prompt }}</p>
+        <div class="form-actions">
+          <button class="secondary-button" @click="dialog?.close()">关闭</button>
+          <button class="generate" @click="startGeneration(selected)">开始生图</button>
+        </div>
+      </template>
+    </dialog>
+  </div>
+</template>
+
+<style scoped>
+.toolbar, .filters, .batch, .actions, h2, h3, .name, .more { display: flex; align-items: center; gap: 10px; }
+.batch { justify-content: space-between; flex-wrap: wrap; }
+.actions { flex-wrap: wrap; margin-left: auto; }
+.card { isolation: isolate; position: relative; min-width: 0; }
+.check {
+  position: absolute; top: 18px; right: 18px; z-index: 1; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 9px; background: white; cursor: pointer;
+}
+.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.tile.checked { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+.tile, .message {
+  background: white; border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 2px 5px #26315708;
+}
+h2, h3 { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.stats { font-size: 13px; color: var(--dim); }
+.toolbar { margin: 26px 0; flex-wrap: wrap; gap: 18px; }
+h2 { font-size: 20px; flex-wrap: wrap; }
+small { border-radius: 7px; font-size: 12px; padding: 3px 8px; background: #e5e8f4; color: var(--dim); }
+h2 small { color: var(--blue); background: #e7e6ff; }
+.filters { gap: 2px; background: #e9ecf4; padding: 4px; border-radius: 11px; }
+.filters button, .generate { background: transparent; border: none; border-radius: 8px; font-size: 14px; padding: 7px 14px; font-weight: 600; color: var(--dim); }
+.filters [aria-pressed=true] { background: white; color: #18233b; box-shadow: 0 1px 4px #26315714; }
+.toolbar input { margin-left: auto; border-radius: 10px; padding: 10px 14px; font-size: 14px; border: 1px solid var(--border); }
+h3 { font-size: 17px; margin: 26px 0 14px; }
+svg { width: 20px; height: 20px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; fill: none; stroke-width: 1.6; color: var(--blue); }
+.tiles { display: grid; gap: 18px; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.tile { width: 100%; height: 100%; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 12px; min-width: 0; gap: 9px; }
+.tile:hover { border-color: #ada9ed; box-shadow: 0 4px 16px #41488610; }
+.image-space { width: 100%; aspect-ratio: 16/8; position: relative; background: #f1f2f8; display: grid; place-items: center; border-radius: 11px; }
+.scene .image-space { background: #edf4f5; }
+.prop .image-space { background: #f6f3ee; }
+.image-space svg { width: 30px; height: 30px; color: #95a2bc; stroke-width: 1.2; }
+.status { position: absolute; top: 10px; left: 10px; font-size: 11px; padding: 4px 9px; background: white; color: var(--dim); border-radius: 20px; }
+.name { margin-top: 3px; width: 100%; flex-wrap: wrap; justify-content: space-between; overflow-wrap: anywhere; }
+code { color: var(--dim); font: 12px Consolas, monospace; }
+.variant { display: inline-block; color: #4a5091; background: #f0f1ff; font-size: 12px; padding: 3px 7px; border-radius: 6px; }
+.prompt, .full, .message { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; font-size: 14px; }
+.prompt { color: var(--dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-bottom: 5px; }
+.more { width: 100%; margin-top: auto; padding: 10px 0 2px; border-top: 1px solid var(--border); color: var(--blue); font-size: 13px; justify-content: space-between; }
+.message { padding: 28px; margin-top: 20px; text-align: center; }
+dialog { width: min(660px, 94vw); border: 0; padding: 26px; border-radius: 18px; color: inherit; }
+dialog::backdrop { background: #10183066; }
+dialog .variant { margin-top: 9px; }
+.full { max-height: 48dvh; overflow: auto; padding: 16px; border-radius: 10px; background: #f4f6fa; user-select: text; }
+.generate { background: var(--blue); color: white; min-height: 39px; }
+@media (max-width: 1100px) { .tiles { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 820px) { .tiles { grid-template-columns: repeat(2,minmax(0,1fr)); } .toolbar input { width: 100%; } }
+@media (max-width: 540px) { .tiles { grid-template-columns: 1fr; } .filters { width: 100%; } .filters button { flex: 1; padding-inline: 5px; } }
+</style>

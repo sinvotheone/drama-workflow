@@ -57,3 +57,7 @@ class AssetPreview(BaseModel):
     counts: AssetCounts
     character_count: int
     assets: list[AssetPrompt]
+
+
+class ProjectLibrary(AssetPreview):
+    title: str

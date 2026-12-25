@@ -67,6 +67,20 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("SC-01", invalid.json()["detail"])
         self.assertEqual(self.client.get("/api/projects").json(), [])
 
+    def test_project_libraries_are_isolated_and_survive_reopen(self):
+        url = "/api/projects"
+        for title in ("旧书", "新书"):
+            card = dict(name="道具.md", content=f"## 道具\n### PR-01 书\n- 道具生成提示词：{title}")
+            result = self.client.post(url, json=dict(title=title, asset=card, storyboard=card))
+            project_id = result.json()["id"]
+            library = self.client.get(f"{url}/{project_id}/assets").json()
+            self.assertEqual(library["assets"][0]["prompt"], title)
+        with TestClient(create_app(self.db)) as client:
+            first = client.get(url + "/1/assets").json()
+            self.assertEqual(first["title"], "旧书")
+            self.assertEqual(first["assets"][0]["prompt"], "旧书")
+            self.assertEqual(client.get(url + "/99/assets").status_code, 404)
+
     def test_storage_settings_apply_only_to_future_projects(self):
         url = "/api/settings/storage"
         root = self.db.parent

@@ -1,6 +1,6 @@
 import sqlite3
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -13,13 +13,15 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             raise RuntimeError("数据库版本高于当前程序版本")
         if version < 7:
             _upgrade_to_v7(db)
-        db.execute("ALTER TABLE projects ADD COLUMN storage_path TEXT")
-        db.execute("""
-            CREATE TABLE storage_settings (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                projects_dir TEXT NOT NULL
-            )
-        """)
+        if version < 8:
+            db.execute("ALTER TABLE projects ADD COLUMN storage_path TEXT")
+            db.execute("""
+                CREATE TABLE storage_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    projects_dir TEXT NOT NULL
+                )
+            """)
+        db.execute("ALTER TABLE project_documents ADD COLUMN assets_json TEXT")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
