@@ -44,6 +44,7 @@ function onSaved(project: ProjectSummary) {
           <strong>{{ project.title }}</strong>
           <span class="project-filename" :title="project.asset_name">资产卡 · {{ project.asset_name }}</span>
           <span class="project-filename" :title="project.storyboard_name">分镜提示词 · {{ project.storyboard_name }}</span>
+          <span class="project-path">目录 · {{ project.storage_path }}</span>
         </article>
       </li>
     </ul>

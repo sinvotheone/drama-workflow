@@ -12,6 +12,7 @@
 }
 .project-card strong { font-size: 16px; overflow-wrap: anywhere; }
 .project-card span { font-size: 13px; color: var(--muted); }
+.project-path { overflow-wrap: anywhere; user-select: text; }
 .project-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .project-dialog {
@@ -33,3 +34,22 @@
 }
 .project-submit:hover:not(:disabled) { background: #444; }
 .project-error { border-left: 3px solid #666; background: #fff; padding: 10px 14px; margin: 0; }
+
+.project-dialog.with-preview { width: min(920px, calc(100vw - 32px)); }
+.preview-source { color: var(--muted); font-size: 14px; margin: -12px 0 18px; overflow-wrap: anywhere; }
+.asset-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.asset-counts span {
+  display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;
+  background: #f5f5f5; color: var(--muted); font-size: 13px; border-radius: 9px;
+}
+.asset-counts b { font-size: 21px; color: var(--ink); }
+.project-dialog h3 { margin: 20px 0 10px; font-size: 14px; }
+.project-dialog pre {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 46dvh; overflow: auto;
+  padding: 16px; margin: 0; font: 13px/1.65 Consolas, monospace;
+  border: 1px solid var(--line); border-radius: 8px; background: #fafafa;
+}
+.project-dialog .project-error { max-height: 22dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .asset-counts { grid-template-columns: repeat(2, 1fr); }
+}

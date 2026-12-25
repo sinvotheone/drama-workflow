@@ -35,6 +35,74 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(detail["asset_content"], card["content"])
             self.assertEqual(detail["storyboard_content"], shots["content"])
 
+    def test_preview_counts_identities_separately_and_does_not_create_project(self):
+        card = dict(name="资产卡.md", content="""## 一 场景
+### SC-01 教室
+- 场景生成提示词（全部视角共用）：空景
+- 正面构图提示：平视
+- 反打构图提示：反打
+## 二 道具
+### PR-01 书
+- 道具生成提示词：旧书
+## 三 角色
+### CH-01 小林
+#### CH-01-V01 小林｜常态
+- 完整生图提示词：夏装
+#### CH-01-V02 小林｜冬衣
+- 完整生图提示词：冬装
+## 四 群像
+### 群像01「学员」
+""")
+        url = "/api/projects/asset-preview"
+        response = self.client.post(url, json=card)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["counts"], {"scene": 1, "prop": 1, "character": 2})
+        self.assertEqual(result["character_count"], 1)
+        self.assertEqual([a["prompt"] for a in result["assets"]], ["空景\n平视", "旧书", "夏装", "冬装"])
+        self.assertEqual(result["assets"][0]["prompt_lines"], [3, 4])
+        card["content"] = card["content"].replace("正面构图提示", "其他")
+        invalid = self.client.post(url, json=card)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertIn("SC-01", invalid.json()["detail"])
+        self.assertEqual(self.client.get("/api/projects").json(), [])
+
+    def test_storage_settings_apply_only_to_future_projects(self):
+        url = "/api/settings/storage"
+        root = self.db.parent
+        payload = dict(title="项目", asset=dict(name="a.txt", content="原文\r\n第二行"),
+                       storyboard=dict(name="s.md", content="分镜"))
+        first = self.client.post("/api/projects", json=payload).json()
+        self.assertEqual(Path(first["storage_path"]), root / "projects/1")
+        custom = root / "素材 目录"
+        (custom / "2").mkdir(parents=True)
+        (custom / "2/keep").write_text("existing")
+        self.assertEqual(self.client.put(url, json={"projects_dir": str(custom)}).status_code, 200)
+        with TestClient(create_app(self.db)) as client:
+            self.assertEqual(Path(client.get(url).json()["projects_dir"]), custom.resolve())
+            second = client.post("/api/projects", json=payload).json()
+            folder = Path(second["storage_path"])
+            self.assertEqual(folder.parent, custom.resolve())
+            self.assertEqual((custom / "2/keep").read_text(), "existing")
+            self.assertEqual({f.name for f in folder.iterdir()}, {"documents", "images", "videos", "exports"})
+            self.assertEqual((folder / "documents/assets.md").read_bytes(), payload["asset"]["content"].encode())
+            self.assertEqual(client.put(url, json={"projects_dir": None}).status_code, 200)
+            self.assertEqual(client.get("/api/projects").json(), [second, first])
+            self.assertEqual(Path(client.get(url).json()["projects_dir"]), root / "projects")
+
+    def test_missing_directory_does_not_leave_a_partial_project(self):
+        url = "/api/settings/storage"
+        for invalid in ("relative", str(self.db)):
+            self.assertEqual(self.client.put(url, json={"projects_dir": invalid}).status_code, 422)
+        custom = self.db.parent / "temporary"
+        custom.mkdir()
+        self.client.put(url, json={"projects_dir": str(custom)})
+        custom.rmdir()
+        doc = dict(name="test.md", content="素材")
+        result = self.client.post("/api/projects", json=dict(title="项目", asset=doc, storyboard=doc))
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.client.get("/api/projects").json(), [])
+
     def test_media_channels(self):
         url = "/api/settings/channels"
         for kind in ("image", "video", "text"):
@@ -62,10 +130,11 @@ class MigrationTests(unittest.TestCase):
             initialize_database(path)
             with TestClient(create_app(path)) as client:
                 self.assertEqual(client.get("/api/projects/8").json()["storyboard_content"], "镜头")
+                self.assertEqual((path.parent / "projects/8/documents/storyboard.md").read_text(encoding="utf8"), "镜头")
                 self.assertEqual(client.get("/api/settings/channels").json()[0]["id"], 4)
             with connect(path) as db:
                 tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
                 self.assertEqual(tables - {"sqlite_sequence"}, {
-                    "projects", "project_documents", "model_channels", "model_channel_models",
+                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings",
                 })
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

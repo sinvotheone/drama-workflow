@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -30,8 +30,30 @@ class ProjectSummary(BaseModel):
     created_at: str
     asset_name: str
     storyboard_name: str
+    storage_path: str
 
 
 class ProjectDetail(ProjectSummary):
     asset_content: str
     storyboard_content: str
+
+
+class AssetPrompt(BaseModel):
+    type: Literal["scene", "prop", "character"]
+    code: str
+    name: str
+    variant: str | None
+    prompt: str
+    prompt_lines: list[int]
+
+
+class AssetCounts(BaseModel):
+    scene: int
+    prop: int
+    character: int
+
+
+class AssetPreview(BaseModel):
+    counts: AssetCounts
+    character_count: int
+    assets: list[AssetPrompt]

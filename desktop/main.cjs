@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain } = require('electron')
 const { spawn } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
@@ -11,8 +11,15 @@ function startBackend() {
   const python = process.platform === 'win32'
     ? path.join(root, '.venv', 'Scripts', 'python.exe')
     : path.join(root, '.venv', 'bin', 'python')
+  const env = { ...process.env }
+  if (app.isPackaged && !env.DRAMA_WORKFLOW_DATA_DIR && !env.DRAMA_STUDIO_DATA_DIR) {
+    env.DRAMA_WORKFLOW_DATA_DIR = process.platform === 'win32' && env.LOCALAPPDATA
+      ? path.join(env.LOCALAPPDATA, 'DramaWorkflow')
+      : app.getPath('userData')
+  }
   backend = spawn(python, ['-m', 'backend.main'], {
     cwd: root,
+    env,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
   })
@@ -47,8 +54,19 @@ async function openWindow() {
         width: 1240,
         height: 820,
         autoHideMenuBar: true,
-        webPreferences: { contextIsolation: true, nodeIntegration: false },
+        webPreferences: {
+          contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs'),
+        },
       })
+      ipcMain.handle('choose-projects-dir', async event => {
+        if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+            new URL(event.senderFrame.url).origin !== url) return null
+        const result = await dialog.showOpenDialog(window, {
+          title: '选择项目存储目录', properties: ['openDirectory', 'createDirectory'],
+        })
+        return result.canceled ? null : result.filePaths[0]
+      })
+      window.once('closed', () => ipcMain.removeHandler('choose-projects-dir'))
       await window.loadURL(url)
       return
     }

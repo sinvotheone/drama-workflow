@@ -1,6 +1,6 @@
 import sqlite3
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -11,40 +11,52 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             return
         if version > SCHEMA_VERSION:
             raise RuntimeError("数据库版本高于当前程序版本")
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-        if "projects" in tables:
-            db.execute("ALTER TABLE projects RENAME TO legacy_projects")
-        if "project_documents" in tables:
-            db.execute("ALTER TABLE project_documents RENAME TO legacy_documents")
-        _create_tables(db)
-        if "project_documents" in tables:
-            db.execute("""
-                INSERT INTO projects (id, title, created_at)
-                SELECT id, title, created_at FROM legacy_projects JOIN legacy_documents ON project_id = id
-            """)
-            db.execute("""
-                INSERT INTO project_documents (project_id, asset_name, asset_content, storyboard_name, storyboard_content)
-                SELECT project_id, asset_name, asset_content, storyboard_name, storyboard_content FROM legacy_documents
-            """)
-            db.execute("DROP TABLE legacy_documents")
-
-        # Keep populated legacy tables and their parents intact. Only remove unused tables.
-        for table in ("project_prompt_selections", "chapter_drafts", "project_chapters",
-                      "project_sources", "prompt_templates"):
-            if table in tables and not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
-                db.execute(f"DROP TABLE {table}")
-        if "projects" in tables and not db.execute("""
-            SELECT 1 FROM legacy_projects WHERE id NOT IN (SELECT id FROM projects) LIMIT 1
-        """).fetchone():
-            references = db.execute("""
-                SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS fk
-                WHERE s.type = 'table' AND fk."table" = 'legacy_projects' LIMIT 1
-            """).fetchone()
-            if not references:
-                db.execute("DROP TABLE legacy_projects")
+        if version < 7:
+            _upgrade_to_v7(db)
+        db.execute("ALTER TABLE projects ADD COLUMN storage_path TEXT")
+        db.execute("""
+            CREATE TABLE storage_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                projects_dir TEXT NOT NULL
+            )
+        """)
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def _upgrade_to_v7(db: sqlite3.Connection) -> None:
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    if "projects" in tables:
+        db.execute("ALTER TABLE projects RENAME TO legacy_projects")
+    if "project_documents" in tables:
+        db.execute("ALTER TABLE project_documents RENAME TO legacy_documents")
+    _create_tables(db)
+    if "project_documents" in tables:
+        db.execute("""
+            INSERT INTO projects (id, title, created_at)
+            SELECT id, title, created_at FROM legacy_projects JOIN legacy_documents ON project_id = id
+        """)
+        db.execute("""
+            INSERT INTO project_documents (project_id, asset_name, asset_content, storyboard_name, storyboard_content)
+            SELECT project_id, asset_name, asset_content, storyboard_name, storyboard_content FROM legacy_documents
+        """)
+        db.execute("DROP TABLE legacy_documents")
+
+    # Keep populated legacy tables and their parents intact. Only remove unused tables.
+    for table in ("project_prompt_selections", "chapter_drafts", "project_chapters",
+                  "project_sources", "prompt_templates"):
+        if table in tables and not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            db.execute(f"DROP TABLE {table}")
+    if "projects" in tables and not db.execute("""
+        SELECT 1 FROM legacy_projects WHERE id NOT IN (SELECT id FROM projects) LIMIT 1
+    """).fetchone():
+        references = db.execute("""
+            SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS fk
+            WHERE s.type = 'table' AND fk."table" = 'legacy_projects' LIMIT 1
+        """).fetchone()
+        if not references:
+            db.execute("DROP TABLE legacy_projects")
 
 
 def _create_tables(db: sqlite3.Connection) -> None:
