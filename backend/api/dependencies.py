@@ -1,0 +1,15 @@
+import sqlite3
+from collections.abc import Iterator
+from typing import Annotated
+
+from fastapi import Depends, Request
+
+from backend.db.database import connect
+
+
+def get_database(request: Request) -> Iterator[sqlite3.Connection]:
+    with connect(request.app.state.database) as db:
+        yield db
+
+
+DatabaseConnection = Annotated[sqlite3.Connection, Depends(get_database)]

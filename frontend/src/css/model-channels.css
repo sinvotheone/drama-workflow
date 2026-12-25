@@ -1,0 +1,145 @@
+.channel-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.channels-content { padding: 8px 28px 24px; }
+.channels-content > .feedback { margin-top: 13px; }
+.channel-group { margin-top: 16px; }
+.channel-group + .channel-group { margin-top: 24px; }
+.channel-group h3 { margin: 0 0 8px; color: var(--ink); font-size: 15px; }
+.channel-row + .channel-row { border-top: 1px solid #efefef; }
+.channel-row {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 14px 0;
+}
+
+.channel-details { min-width: 0; }
+.channel-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.channel-name h4 { margin: 0; overflow-wrap: anywhere; font-size: 15px; }
+.channel-key { color: #616161; background: #f1f1f1; border-radius: 5px; padding: 3px 6px; font-size: 11px; }
+.channel-url { color: var(--muted); margin: 5px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.channel-empty { color: var(--muted); font-size: 13px; margin: 14px 0; }
+.channel-actions { display: flex; flex-wrap: wrap; gap: 5px; flex-shrink: 0; }
+.channel-actions .secondary-button, .quiet-button { min-height: 34px; padding: 6px 10px; }
+
+.quiet-button {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.quiet-button:not(:disabled):hover { background: #f2f2f2; }
+.model-tags { list-style: none; margin: 9px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.model-tags li {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 7px;
+  border: 1px solid #e7e7e7;
+  background: #f7f7f7;
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.model-tags button { background: transparent; border: 0; color: var(--muted); font-size: 15px; padding: 0 2px; }
+.probe-result { color: var(--accent); font-size: 13px; margin: 11px 0 0; line-height: 1.5; }
+
+.probe-suggestion { margin: 5px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.apply-probe-url { margin-top: 5px; }
+
+.channel-dialog {
+  width: min(620px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  color: var(--ink);
+  background: #fff;
+  box-shadow: 0 15px 45px #00000022;
+}
+
+.channel-dialog::backdrop { background: #00000042; }
+.channel-form { border-top: 1px solid var(--line); }
+.channel-key-input { position: relative; }
+.channel-key-input input { padding-inline-end: 46px; }
+.channel-key-input input::-ms-reveal { display: none; }
+
+.key-visibility-button {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-end: 3px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+
+.key-visibility-button:hover { background: #f0f0f0; color: var(--ink); }
+.key-eye {
+  position: relative;
+  display: block;
+  width: 17px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 68% 68%;
+}
+
+.key-eye::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+
+[aria-pressed="true"] .key-eye::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -3px;
+  width: 21px;
+  height: 1.5px;
+  background: currentColor;
+  box-shadow: 0 1px #fafafa;
+  transform: rotate(-40deg);
+}
+
+.model-ids { min-width: 0; }
+.model-input-row { margin-top: 8px; display: flex; gap: 8px; }
+.model-input-row input {
+  flex: 1;
+  min-width: 0;
+  background: #fafafa;
+  border: 1px solid #dadada;
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 14px;
+}
+.test-draft-button { margin-inline-end: auto; }
+
+@media (max-width: 550px) {
+  .channels-content { padding-left: 16px; padding-right: 16px; }
+  .channel-row { flex-direction: column; gap: 9px; }
+  .model-switch { gap: 10px; }
+}

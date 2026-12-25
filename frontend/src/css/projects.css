@@ -1,0 +1,98 @@
+.projects-view { padding: 45px var(--page-gutter) 64px; }
+.projects-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 26px; }
+.projects-heading h1 { margin: 0; font-size: clamp(26px, 4vw, 34px); letter-spacing: -.045em; }
+.projects-empty { color: var(--muted); border: 1px dashed #d9d9d9; border-radius: 14px; background: #fbfbfb; padding: 40px 24px; text-align: center; }
+.projects-empty p { margin: 0; }
+.projects-empty p + p { margin-top: 7px; font-size: 13px; }
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 15px; padding: 0; list-style: none; }
+
+.project-card {
+  display: grid; gap: 9px; width: 100%; min-height: 122px; padding: 17px 18px; text-align: left;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; color: var(--ink);
+}
+.project-card:hover { background: #fafafa; border-color: #c8c8c8; }
+.project-card strong { font-size: 16px; overflow-wrap: anywhere; }
+.project-card span { font-size: 13px; color: var(--muted); }
+.project-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.novel-dialog {
+  width: min(1140px, calc(100vw - 32px)); max-height: calc(100dvh - 28px); padding: 0;
+  color: var(--ink); border: 1px solid var(--line); background: #fff; border-radius: 15px;
+  box-shadow: 0 15px 45px #00000022;
+}
+.novel-dialog::backdrop { background: #00000042; }
+.novel-dialog-preview[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(760px, calc(100dvh - 40px));
+}
+.novel-dialog-preview .novel-dialog-heading { flex-shrink: 0; }
+.novel-dialog-preview .novel-dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.novel-dialog-preview .novel-dialog-body > :not(.chapter-preview) { flex-shrink: 0; }
+.novel-dialog-heading {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
+  padding: 21px 25px; border-bottom: 1px solid var(--line);
+}
+.novel-dialog-heading h2 { margin: 0; font-size: 21px; overflow-wrap: anywhere; }
+.novel-dialog-heading p { margin: 6px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.novel-dialog-body { padding: 20px 25px 24px; }
+.import-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
+.import-title { flex: 1; min-width: min(230px, 100%); }
+.import-hint, .import-count { margin: 13px 0; color: var(--muted); font-size: 13px; }
+.import-count { margin: 0 auto 0 0; }
+.import-controls + .feedback { margin-top: 13px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.file-picker-label { cursor: pointer; display: inline-flex; align-items: center; }
+.file-picker:focus-visible + .file-picker-label { outline: 2px solid #666; outline-offset: 3px; }
+.file-picker:disabled + .file-picker-label { opacity: .55; cursor: default; }
+
+.chapter-preview {
+  display: grid; grid-template-columns: 215px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  flex: 1 0 280px; min-height: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+}
+.chapter-sidebar {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  border-right: 1px solid var(--line); background: #fafafa;
+}
+.chapter-sidebar-heading { display: flex; justify-content: space-between; align-items: baseline; padding: 14px; font-size: 14px; }
+.chapter-sidebar-heading span { color: var(--muted); font-size: 12px; }
+.chapter-list { flex: 1; min-height: 0; overflow: auto; padding: 0 7px 7px; }
+.chapter-list button {
+  display: grid; text-align: left; gap: 4px; width: 100%; padding: 8px 9px; border-radius: 6px;
+  background: none; border: 0; color: var(--ink); font-size: 13px;
+}
+.chapter-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chapter-list button:hover, .chapter-list button[aria-current] { background: #eaeaea; }
+.chapter-list button small { color: var(--muted); }
+
+.chapter-body { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 13px; }
+.chapter-body > :not(.chapter-lines) { flex-shrink: 0; }
+.chapter-toolbar { display: flex; gap: 9px; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; }
+.chapter-title { flex: 1; min-width: 110px; }
+.chapter-title input, .split-controls input { width: 100%; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); font-size: 13px; }
+.chapter-read-title { overflow-wrap: anywhere; }
+.chapter-actions, .split-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.split-controls { margin-bottom: 10px; }
+.split-controls label { color: var(--muted); font-size: 13px; }
+.split-controls input { width: 92px; margin-inline-start: 5px; }
+.chapter-actions button, .split-controls button, .chapter-pagination button { min-height: 32px; padding: 6px 9px; }
+.chapter-lines { flex: 1; min-height: 0; overflow: auto; padding: 8px 6px; border: 1px solid #ededed; border-radius: 7px; background: #f9f9f9; }
+.chapter-line { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: start; gap: 8px; min-height: 24px; font-size: 13px; line-height: 1.7; }
+.chapter-line-number, .chapter-line button { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; padding-right: 4px; }
+.chapter-line button { background: #eee; border: 0; border-radius: 3px; }
+.chapter-line button[aria-pressed="true"] { color: #fff; background: #555; }
+.chapter-line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chapter-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 9px; margin-top: 9px; color: var(--muted); font-size: 12px; }
+
+@media (max-width: 700px) {
+  .novel-dialog-heading, .novel-dialog-body { padding-inline: 14px; }
+  .chapter-preview { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); flex-basis: 340px; }
+  .chapter-sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+  .chapter-list { max-height: 126px; }
+}

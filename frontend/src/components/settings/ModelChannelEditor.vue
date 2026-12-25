@@ -1,0 +1,179 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { modelChannelsApi, type ChannelDraft, type ModelChannel, type ModelKind, type ProbeResult } from '../../api/modelChannels'
+import ModelProbeStatus from './ModelProbeStatus.vue'
+
+const props = defineProps<{ channel?: ModelChannel; initialKind: ModelKind }>()
+const emit = defineEmits<{ saved: [channel: ModelChannel]; close: [] }>()
+const dialog = ref<HTMLDialogElement | null>(null)
+const urlInput = ref<HTMLInputElement | null>(null)
+const modelInput = ref('')
+const busy = ref<'test' | 'save' | 'key' | null>(null)
+const keyVisible = ref(false)
+const revealedKey = ref('')
+const error = ref('')
+const probe = ref<ProbeResult>()
+const draft = reactive<ChannelDraft>({
+  name: props.channel?.name ?? '',
+  kind: props.channel?.kind ?? props.initialKind,
+  base_url: props.channel?.base_url ?? '',
+  models: [...(props.channel?.models ?? [])],
+  api_key: '',
+})
+
+onMounted(() => dialog.value?.showModal())
+watch(() => [draft.base_url, draft.api_key], () => { probe.value = undefined })
+
+const keyInput = computed({
+  get: () => draft.api_key || (keyVisible.value ? revealedKey.value : ''),
+  set: (value: string) => {
+    draft.api_key = value
+    revealedKey.value = ''
+  },
+})
+
+async function toggleKeyVisibility() {
+  if (keyVisible.value) {
+    keyVisible.value = false
+    revealedKey.value = ''
+    return
+  }
+  if (!draft.api_key && props.channel?.has_api_key) {
+    error.value = ''
+    busy.value = 'key'
+    try {
+      const result = await modelChannelsApi.revealKey(props.channel.id)
+      revealedKey.value = result.api_key
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '无法读取已保存的密钥'
+      return
+    } finally {
+      busy.value = null
+    }
+  }
+  keyVisible.value = true
+}
+
+function addModels(value = modelInput.value) {
+  const incoming = value.trim().split(/[,，\s]+/).filter(Boolean)
+  draft.models = [...new Set([...draft.models, ...incoming])]
+  modelInput.value = ''
+}
+
+function pasteModels(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData('text') ?? ''
+  if (/[,，\r\n]/.test(text)) {
+    event.preventDefault()
+    addModels(text)
+  }
+}
+
+async function save() {
+  addModels()
+  error.value = ''
+  busy.value = 'save'
+  try {
+    const saved = props.channel
+      ? await modelChannelsApi.update(props.channel.id, draft)
+      : await modelChannelsApi.create(draft)
+    emit('saved', saved)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '保存失败'
+  } finally {
+    busy.value = null
+  }
+}
+
+async function test() {
+  if (!urlInput.value?.reportValidity()) return
+  error.value = ''
+  probe.value = undefined
+  busy.value = 'test'
+  try {
+    probe.value = await modelChannelsApi.test({
+      channel_id: props.channel?.id, base_url: draft.base_url, api_key: draft.api_key,
+    })
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '测试失败'
+  } finally {
+    busy.value = null
+  }
+}
+
+function applySuggestedBase() {
+  if (probe.value?.suggested_base_url) draft.base_url = probe.value.suggested_base_url
+}
+
+function cancel() {
+  if (!busy.value) emit('close')
+}
+</script>
+
+<template>
+  <dialog ref="dialog" class="channel-dialog" aria-labelledby="channel-dialog-title" @cancel.prevent="cancel">
+    <div class="panel-heading">
+      <h2 id="channel-dialog-title">{{ channel ? '编辑模型渠道' : '新增模型渠道' }}</h2>
+    </div>
+    <form class="panel-form channel-form" @submit.prevent="save">
+      <fieldset :disabled="Boolean(busy)">
+        <div class="field-grid">
+          <label class="field">
+            <span>渠道名称</span>
+            <input v-model.trim="draft.name" maxlength="100" placeholder="例如 我的文本中转" required>
+          </label>
+          <label class="field">
+            <span>模型类型</span>
+            <select v-model="draft.kind">
+              <option value="text">文本</option>
+              <option value="image">图片</option>
+              <option value="video">视频</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Base URL</span>
+          <input ref="urlInput" v-model.trim="draft.base_url" type="url" placeholder="https://api.example.com/v1" required>
+        </label>
+        <div class="field">
+          <label for="channel-api-key">API Key</label>
+          <div class="channel-key-input">
+            <input id="channel-api-key" v-model="keyInput" :type="keyVisible ? 'text' : 'password'"
+              autocomplete="new-password" spellcheck="false"
+              :placeholder="channel?.has_api_key ? '已保存，留空沿用' : '输入服务商提供的 API Key'">
+            <button type="button" class="key-visibility-button" aria-controls="channel-api-key"
+              :aria-label="keyVisible ? '隐藏 API Key' : '显示 API Key'"
+              :title="keyVisible ? '隐藏 API Key' : '显示 API Key'" :aria-pressed="keyVisible"
+              @click="toggleKeyVisibility">
+              <span class="key-eye" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="model-ids">
+          <label class="field" for="channel-model-input">模型 ID</label>
+          <div class="model-input-row">
+            <input id="channel-model-input" v-model.trim="modelInput" type="text" placeholder="输入模型 ID 后回车"
+              @keydown.enter.prevent="addModels()" @paste="pasteModels">
+            <button class="secondary-button" type="button" :disabled="!modelInput" @click="addModels()">添加</button>
+          </div>
+          <ul v-if="draft.models.length" class="model-tags editable" aria-label="已添加模型">
+            <li v-for="model in draft.models" :key="model">
+              {{ model }}
+              <button type="button" :aria-label="'移除 ' + model" @click="draft.models = draft.models.filter(item => item !== model)">×</button>
+            </li>
+          </ul>
+        </div>
+      </fieldset>
+
+      <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
+      <ModelProbeStatus v-if="probe" :result="probe" />
+      <button v-if="probe?.suggested_base_url" class="quiet-button apply-probe-url" type="button"
+        :disabled="Boolean(busy)" @click="applySuggestedBase">使用建议地址</button>
+      <div class="form-actions">
+        <button class="secondary-button test-draft-button" type="button" :disabled="Boolean(busy)" @click="test">{{ busy === 'test' ? '测试中…' : '测试连接' }}</button>
+        <button class="quiet-button" type="button" :disabled="Boolean(busy)" @click="cancel">取消</button>
+        <button class="primary-button" :disabled="Boolean(busy)">{{ busy === 'save' ? '正在保存…' : '保存渠道' }}</button>
+      </div>
+    </form>
+  </dialog>
+</template>

@@ -1,0 +1,23 @@
+{
+  "name": "drama-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "dev:api": ".venv\\Scripts\\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8011 --reload --reload-dir backend",
+    "build": "vue-tsc --noEmit -p frontend/tsconfig.json && vite build",
+    "desktop": "npm run build && electron ."
+  },
+  "dependencies": {
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.1",
+    "electron": "^45.7.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.2",
+    "vue-tsc": "^3.4.1"
+  }
+}
