@@ -1,8 +1,10 @@
+import re
 import sqlite3
+from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -32,6 +34,8 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             _upgrade_to_v11(db)
         if version < 12:
             db.execute("ALTER TABLE assets ADD COLUMN generation_error TEXT")
+        if version < 13:
+            _upgrade_to_v13(db)
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -136,3 +140,36 @@ def _upgrade_to_v11(db: sqlite3.Connection) -> None:
         """, (project_id,)).fetchone()
         import_assets(db, project_id, source, cached)
     db.execute("ALTER TABLE project_documents DROP COLUMN assets_json")
+
+
+def _upgrade_to_v13(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE asset_images (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+            image_path TEXT NOT NULL,
+            prompt TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (asset_id, image_path)
+        )
+    """)
+    # Earlier versions kept all files but only stored the most recent path.
+    base = Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
+    for project_id, folder in db.execute("SELECT id, storage_path FROM projects WHERE storage_path IS NOT NULL"):
+        files = []
+        try:
+            for file in (base / folder / "images").iterdir():
+                match = re.fullmatch(r"(\d{1,18})-[0-9a-f]{32}\.(?:png|jpg|webp)", file.name)
+                if match and not file.is_symlink() and file.is_file():
+                    files.append((file.stat().st_mtime, int(match[1]), "images/" + file.name))
+        except OSError:
+            # A custom project directory may be offline. Keep its database paths below.
+            pass
+        db.executemany("""
+            INSERT INTO asset_images (asset_id, image_path, created_at)
+            SELECT id, ?, datetime(?, 'unixepoch') FROM assets WHERE id = ? AND project_id = ?
+        """, [(path, timestamp, asset_id, project_id) for timestamp, asset_id, path in sorted(files)])
+    db.execute("""
+        INSERT OR IGNORE INTO asset_images (asset_id, image_path, created_at)
+        SELECT id, image_path, updated_at FROM assets WHERE image_path IS NOT NULL
+    """)

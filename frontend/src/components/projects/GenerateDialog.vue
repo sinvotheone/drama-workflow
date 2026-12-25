@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { modelChannelsApi, type ModelChannel } from '../../api/modelChannels'
 import { projectsApi, type StoredAsset } from '../../api/projects'
 
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{ projectId: number; concurrency: number }>()
 const emit = defineEmits<{ queued: [assets: StoredAsset[]] }>()
 const dialog = ref<HTMLDialogElement>()
 const channels = ref<ModelChannel[]>([])
@@ -42,7 +42,7 @@ async function submit() {
   error.value = ''
   try {
     await projectsApi.generate(props.projectId, {
-      channel_id: channel.value.id, model: model.value, aspect_ratio: ratio.value,
+      concurrency: props.concurrency, channel_id: channel.value.id, model: model.value, aspect_ratio: ratio.value,
       resolution: resolution.value, asset_ids: targets.value.map(item => item.id),
     })
     emit('queued', targets.value)
@@ -62,6 +62,7 @@ defineExpose({ open })
       <h2 id="generation-title">生成资产图片</h2>
       <p>{{ targets.length === 1 ? targets[0]?.name + ' · ' + targets[0]?.code : '已选 ' + targets.length + ' 项资产' }}
         · 每项生成 1 张，按渠道计费</p>
+      <p>该渠道最多同时生成 {{ concurrency }} 张，所有批次共用本次设置。</p>
       <p>可以切换页面。退出应用会中断队列，重启后不会自动重试。</p>
       <p v-if="targets.some(item => item.image_path)">生成成功后将显示新图，原图文件仍保留。</p>
       <p v-if="loading">正在加载渠道…</p>

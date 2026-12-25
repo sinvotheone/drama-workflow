@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { projectsApi, type ProjectLibrary } from '../api/projects'
 
+import PreviewImage from '../components/projects/PreviewImage.vue'
+import AssetGallery from '../components/projects/AssetGallery.vue'
 import GenerateDialog from '../components/projects/GenerateDialog.vue'
 
 type Asset = ProjectLibrary['assets'][number]
@@ -16,6 +18,7 @@ const library = ref<ProjectLibrary>()
 const error = ref('')
 const filter = ref<Asset['type'] | 'all'>('all')
 const search = ref('')
+const largeMode = ref(true)
 const dialog = ref<HTMLDialogElement>()
 const selected = ref<Asset>()
 const groups = computed(() => {
@@ -40,6 +43,9 @@ function toggleAll() {
   }
 }
 
+const concurrency = ref<number | string>(3)
+const validLimit = computed(() => typeof concurrency.value === 'number' && Number.isInteger(concurrency.value)
+  && concurrency.value >= 1 && concurrency.value <= 128)
 const generator = ref<InstanceType<typeof GenerateDialog>>()
 const statuses = { pending: '待生成', queued: '排队中', generating: '生成中', completed: '已生成', failed: '生成失败' }
 const busy = (asset: Asset) => asset.status === 'queued' || asset.status === 'generating'
@@ -96,7 +102,40 @@ async function load() {
 }
 onMounted(load)
 
+const editing = ref(false)
+const saving = ref(false)
+const draft = ref('')
+const saveError = ref('')
+const switching = ref(false)
+
+function edit(asset: Asset) {
+  draft.value = asset.prompt
+  saveError.value = ''
+  editing.value = true
+}
+
+async function save(asset: Asset) {
+  if (saving.value || !draft.value.trim()) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    const result = await projectsApi.savePrompt(props.projectId, asset.id, draft.value)
+    asset.prompt = result.prompt
+    editing.value = false
+  } catch (cause) {
+    saveError.value = cause instanceof Error ? cause.message : '提示词保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+function selectVersion(asset: Asset, path: string) {
+  asset.image_path = path
+  poll()
+}
+
 async function show(asset: Asset) {
+  editing.value = false
   selected.value = asset
   await nextTick()
   dialog.value?.showModal()
@@ -118,6 +157,9 @@ async function show(asset: Asset) {
           <button v-for="category in categories" :key="category.id" :aria-pressed="filter === category.id"
             @click="filter = category.id">{{ category.label }}</button>
         </div>
+        <button class="large-mode" role="switch" :aria-checked="largeMode" @click="largeMode = !largeMode">
+          <span aria-hidden="true"></span>大图模式
+        </button>
         <input v-model="search" type="search" aria-label="搜索素材" placeholder="搜索名称、编号或状态">
       </div>
       <div class="batch">
@@ -128,7 +170,12 @@ async function show(asset: Asset) {
           <button class="secondary-button" :disabled="!visibleCodes.length" @click="toggleAll">
             {{ allChecked ? '取消全选' : '全选' }}{{ filter !== 'all' || search.trim() ? '当前结果' : '' }}
           </button>
-          <button class="generate" :disabled="!targets.length" @click="generator?.open(targets)">开始生图</button>
+          <button class="generate" :disabled="!targets.length || !validLimit" @click="generator?.open(targets)">开始生图</button>
+          <label class="concurrency" title="同一渠道同时生成的最大张数，所有批次共享">
+            并发<input v-model.number="concurrency" type="number" min="1" max="128" required
+              :aria-invalid="!validLimit" aria-label="生图并发数">
+          </label>
+          <span v-if="!validLimit" role="alert" class="stats">请输入 1 至 128 的整数</span>
         </div>
       </div>
       <p v-if="progressError" role="alert">{{ progressError }}</p>
@@ -147,41 +194,61 @@ async function show(asset: Asset) {
             <button class="tile" :class="{ checked: checkedCodes.has(item.code) }" @click="show(item)" aria-haspopup="dialog">
               <span class="image-space">
                 <span class="status" :class="item.status">{{ statuses[item.status] }}</span>
-                <img v-if="item.image_path" loading="lazy" :src="imageUrl(item)" :alt="item.name">
+                <PreviewImage v-if="item.image_path" :enabled="largeMode && !selected" loading="lazy" :src="imageUrl(item)" :alt="item.name" />
                 <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path :d="group.icon" /></svg>
               </span>
               <span class="name"><strong>{{ item.name }}</strong><code>{{ item.code }}</code></span>
               <span v-if="item.variant" class="variant">{{ item.variant }}</span>
               <span class="prompt">{{ item.prompt }}</span>
-              <span class="more">查看完整生图提示词 <span aria-hidden="true">↗</span></span>
+              <span class="more">查看详情 <span aria-hidden="true">↗</span></span>
             </button>
           </article>
         </div>
       </section>
     </template>
-    <dialog ref="dialog" aria-labelledby="asset-title" @close="selected = undefined">
+    <dialog ref="dialog" aria-labelledby="asset-title" :class="{ illustrated: selected?.image_path }"
+      @cancel="(saving || editing || switching) && $event.preventDefault()" @close="selected = undefined">
       <template v-if="selected">
         <h2 id="asset-title">{{ selected.name }} <code>{{ selected.code }}</code></h2>
         <span v-if="selected.variant" class="variant">{{ selected.variant }}</span>
         <p v-if="selected.generation_error" role="alert">{{ selected.generation_error }}</p>
-        <img v-if="selected.image_path" class="preview" :src="imageUrl(selected)" :alt="selected.name">
-        <h3>生图提示词</h3>
-        <p class="full" tabindex="0">{{ selected.prompt }}</p>
-        <div class="form-actions">
-          <button class="secondary-button" @click="dialog?.close()">关闭</button>
-          <button class="generate" :disabled="busy(selected)" @click="generator?.open([selected])">
-            {{ busy(selected) ? statuses[selected.status] : selected.image_path ? '重新生图' : '开始生图' }}
-          </button>
-        </div>
+        <AssetGallery v-if="selected.image_path" v-model:switching="switching" :project-id="projectId"
+          :large-mode="largeMode" :asset="selected" :src="imageUrl(selected)" :busy="busy(selected)" @change="selectVersion(selected, $event)" />
+        <h3>生图提示词
+          <button v-if="!editing" class="edit" :disabled="busy(selected)" @click="edit(selected)">编辑</button>
+        </h3>
+        <template v-if="editing">
+          <textarea v-model="draft" aria-label="生图提示词" class="full" rows="7" :disabled="saving"
+            @keydown.ctrl.enter.prevent="save(selected)" />
+          <p v-if="saveError" role="alert">{{ saveError }}</p>
+          <div class="form-actions">
+            <button class="secondary-button" :disabled="saving" @click="editing = false">取消编辑</button>
+            <button class="generate" :disabled="saving || !draft.trim()" @click="save(selected)">
+              {{ saving ? '保存中…' : '保存提示词' }}
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="full" tabindex="0">{{ selected.prompt }}</p>
+          <div class="form-actions">
+            <button class="secondary-button" :disabled="switching" @click="dialog?.close()">关闭</button>
+            <button class="generate" :disabled="busy(selected) || switching || !validLimit" @click="generator?.open([selected])">
+              {{ busy(selected) ? statuses[selected.status] : selected.image_path ? '重新生图' : '开始生图' }}
+            </button>
+          </div>
+        </template>
       </template>
     </dialog>
-    <GenerateDialog ref="generator" :project-id="projectId" @queued="queued" />
+    <GenerateDialog ref="generator" :concurrency="Number(concurrency)" :project-id="projectId" @queued="queued" />
   </div>
 </template>
 
 <style scoped>
 .toolbar, .filters, .batch, .actions, h2, h3, .name, .more { display: flex; align-items: center; gap: 10px; }
 .batch { justify-content: space-between; flex-wrap: wrap; }
+.concurrency { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font-size: 14px; }
+.concurrency input { width: 76px; height: 39px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--ink); }
+.concurrency input:invalid { border-color: #ae3434; }
 .actions { flex-wrap: wrap; margin-left: auto; }
 .card { isolation: isolate; position: relative; min-width: 0; }
 .check {
@@ -202,6 +269,12 @@ h2 small { color: var(--blue); background: #e7e6ff; }
 .filters { gap: 2px; background: #e9ecf4; padding: 4px; border-radius: 11px; }
 .filters button, .generate { background: transparent; border: none; border-radius: 8px; font-size: 14px; padding: 7px 14px; font-weight: 600; color: var(--dim); }
 .filters [aria-pressed=true] { background: white; color: #18233b; box-shadow: 0 1px 4px #26315714; }
+.large-mode { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; font-weight: 600; border: 0; background: transparent; color: var(--dim); }
+.large-mode span { width: 34px; padding: 3px; background: #aab3c5; border-radius: 12px; }
+.large-mode span::before { content: ''; display: block; background: white; width: 14px; height: 14px; border-radius: 50%; transition: transform .15s; }
+.large-mode[aria-checked=true] { color: var(--blue); }
+.large-mode[aria-checked=true] span { background: var(--blue); }
+.large-mode[aria-checked=true] span::before { transform: translateX(14px); }
 .toolbar input { margin-left: auto; border-radius: 10px; padding: 10px 14px; font-size: 14px; border: 1px solid var(--border); }
 h3 { font-size: 17px; margin: 26px 0 14px; }
 svg { width: 20px; height: 20px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; fill: none; stroke-width: 1.6; color: var(--blue); }
@@ -209,8 +282,13 @@ svg { width: 20px; height: 20px; stroke: currentColor; stroke-linecap: round; st
 .tile { width: 100%; height: 100%; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 12px; min-width: 0; gap: 9px; }
 .tile:hover { border-color: #ada9ed; box-shadow: 0 4px 16px #41488610; }
 .image-space { width: 100%; aspect-ratio: 16/8; position: relative; background: #f1f2f8; display: grid; place-items: center; border-radius: 11px; }
-.image-space img { position: absolute; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
-.preview { width: 100%; max-height: 42dvh; object-fit: contain; display: block; margin-top: 16px; }
+.image-space :deep(img) { position: absolute; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+dialog.illustrated { width: min(900px, 96vw); }
+.illustrated h3 { margin: 14px 0 8px; }
+.illustrated .full { max-height: 19dvh; margin: 0; }
+.edit { margin-left: auto; padding: 5px 12px; border: 0; border-radius: 7px; background: #efefff; color: var(--blue); font-size: 14px; }
+textarea.full { resize: vertical; display: block; width: 100%; border: 1px solid var(--border); color: inherit; }
+textarea.full:focus { outline-color: var(--blue); }
 .status { z-index: 1; }
 .status.generating, .status.queued { color: var(--blue); background: #ecebff; }
 .status.completed { color: #116049; background: #e2f6ec; }

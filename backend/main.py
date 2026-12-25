@@ -13,6 +13,7 @@ from backend.services.storage import initialize_storage
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.image_queues = {}
     initialize_database(app.state.database)
     with connect(app.state.database) as db:
         initialize_storage(db)

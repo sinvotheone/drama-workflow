@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from backend.api.dependencies import DatabaseConnection
 from backend.protocols.base import ImageParams
 from backend.protocols.gpt_image_json import SIZES
-from backend.services.image_requests import generate_batch, image_channel
+from backend.services.image_requests import MAX_CONCURRENCY, ChannelQueue, generate_batch, image_channel
 from backend.services.storage import data_dir
 
 router = APIRouter(prefix="/api/projects/{project_id}/assets")
@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/projects/{project_id}/assets")
 class GenerationInput(BaseModel):
     asset_ids: list[int] = Field(min_length=1, max_length=1000)
     channel_id: int
+    concurrency: int = Field(default=1, ge=1, le=MAX_CONCURRENCY, strict=True)
     model: str
     aspect_ratio: str = "16:9"
     resolution: Literal["1K", "2K", "4K"] = "2K"
@@ -54,7 +55,9 @@ def generate(project_id: int, options: GenerationInput, db: DatabaseConnection,
             UPDATE assets SET status = 'queued', generation_error = NULL, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         """, [(i,) for i in ids])
-    tasks.add_task(generate_batch, request.app.state.database, folder, protocol, connection, jobs)
+    queue = request.app.state.image_queues.setdefault(options.channel_id, ChannelQueue())
+    tasks.add_task(generate_batch, request.app.state.database, folder, protocol, connection, jobs,
+                   queue, options.concurrency)
     return {"queued": len(jobs)}
 
 
@@ -77,3 +80,31 @@ def asset_image(project_id: int, asset_id: int, db: DatabaseConnection):
         if path.parent == (folder / "images").resolve() and path.is_file():
             return FileResponse(path, headers={"Cache-Control": "no-cache"})
     raise HTTPException(404, "未找到资产图片")
+
+
+@router.get("/{asset_id}/images")
+def image_history(project_id: int, asset_id: int, db: DatabaseConnection):
+    return [dict(row) for row in db.execute("""
+        SELECT i.id, i.image_path FROM asset_images i JOIN assets a ON a.id = i.asset_id
+        WHERE a.project_id = ? AND a.id = ? ORDER BY i.id
+    """, (project_id, asset_id))]
+
+
+@router.put("/{asset_id}/images/{image_id}")
+def select_image(project_id: int, asset_id: int, image_id: int, db: DatabaseConnection):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""
+            SELECT i.image_path, a.status, p.storage_path FROM asset_images i
+            JOIN assets a ON i.asset_id = a.id JOIN projects p ON a.project_id = p.id
+            WHERE p.id = ? AND a.id = ? AND i.id = ?
+        """, (project_id, asset_id, image_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "图片版本不存在")
+        if row["status"] in ("queued", "generating"):
+            raise HTTPException(409, "请等生图结束后再切换图片")
+        if not (data_dir(db) / row["storage_path"] / row["image_path"]).is_file():
+            raise HTTPException(404, "图片文件不存在")
+        db.execute("UPDATE assets SET image_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                   (row["image_path"], asset_id))
+    return {"image_path": row["image_path"]}

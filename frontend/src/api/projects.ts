@@ -41,6 +41,7 @@ export type ProjectLibrary = Omit<AssetPreview, 'assets'> & {
 
 export interface GenerationOptions {
   channel_id: number
+  concurrency: number
   model: string
   resolution: string
   aspect_ratio: string
@@ -49,7 +50,18 @@ export interface GenerationOptions {
 
 type Progress = Pick<StoredAsset, 'id' | 'status' | 'image_path' | 'generation_error'>
 
+export interface ImageVersion {
+  id: number
+  image_path: string
+}
+
 export const projectsApi = {
+  savePrompt: (id: number, asset: number, prompt: string) =>
+    request<{ prompt: string }>(`/projects/${id}/assets/${asset}/prompt`, 'PATCH', { prompt }),
+  history: (id: number, asset: number) =>
+    request<ImageVersion[]>(`/projects/${id}/assets/${asset}/images`),
+  selectImage: (id: number, asset: number, image: number) =>
+    request<{ image_path: string }>(`/projects/${id}/assets/${asset}/images/${image}`, 'PUT'),
   generate: (id: number, data: GenerationOptions) =>
     request<{ queued: number }>(`/projects/${id}/assets/generate`, 'POST', data),
   progress: (id: number) => request<Progress[]>(`/projects/${id}/assets/progress`),

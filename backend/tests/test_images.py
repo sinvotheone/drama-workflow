@@ -1,4 +1,6 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event, Lock
 import unittest
 from base64 import b64encode
 from io import BytesIO
@@ -76,6 +78,111 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(download.headers["Host"], "cdn.example.org")
         self.assertNotIn("authorization", download.headers)
         self.assertEqual(self.client.get(self.url + "/2/image").content, self.png)
+
+    def test_prompt_and_image_selection_are_independent(self):
+        url = self.url + "/1"
+        self.send.return_value = self.success
+        self.generate().raise_for_status()
+        self.assertEqual(self.client.patch(url + "/prompt", json={"prompt": " "}).status_code, 422)
+        self.assertEqual(self.client.patch("/api/projects/2/assets/1/prompt", json={"prompt": "测试"}).status_code, 404)
+        self.client.patch(url + "/prompt", json={"prompt": "  新书  "}).raise_for_status()
+        self.send.return_value = httpx.Response(200, json={"data": [{"b64_json": b64encode(self.png).decode()}]})
+        self.generate().raise_for_status()
+        self.assertEqual(json.loads(self.send.call_args.args[0].content)["prompt"], "新书")
+        first, second = self.client.get(url + "/images").json()
+        self.assertNotEqual(first["image_path"], second["image_path"])
+        self.assertEqual(self.client.get(self.url).json()["assets"][0]["image_path"], second["image_path"])
+        suffix = "/images/" + str(first["id"])
+        self.assertEqual(self.client.put(self.url + "/2" + suffix).status_code, 404)
+        self.assertEqual(self.client.put("/api/projects/2/assets/1" + suffix).status_code, 404)
+        self.client.put(url + suffix).raise_for_status()
+        with TestClient(create_app(self.database)) as reopened:
+            asset = reopened.get(self.url).json()["assets"][0]
+            self.assertEqual(asset["image_path"], first["image_path"])
+            self.assertEqual(asset["prompt"], "新书")
+            self.assertIn("书本", reopened.get("/api/projects/1").json()["asset_content"])
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_v12_recovers_earlier_files(self):
+        self.send.return_value = self.success
+        self.generate().raise_for_status()
+        folder = self.database.parent / "projects/1/images"
+        (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
+        (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
+        with connect(self.database) as db:
+            db.executescript("DROP TABLE asset_images; PRAGMA user_version = 12;")
+        with TestClient(create_app(self.database)) as reopened:
+            self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
+            self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])
+
+    def test_channel_concurrency_across_projects(self):
+        started = Barrier(3)
+        release = Event()
+        extra = Event()
+        lock = Lock()
+        calls = 0
+
+        def respond(request):
+            nonlocal calls
+            with lock:
+                calls += 1
+                number = calls
+            if number <= 2:
+                started.wait(timeout=5)
+                release.wait(timeout=5)
+            else:
+                extra.set()
+            if number == 1:
+                return httpx.Response(429)
+            return httpx.Response(200, json={"data": [{"b64_json": b64encode(self.png).decode()}]})
+
+        self.send.side_effect = respond
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(self.generate, asset_ids=[1, 2], concurrency=2)
+            try:
+                started.wait(timeout=5)
+                second = workers.submit(self.client.post, "/api/projects/2/assets/generate",
+                                        json=self.options | dict(asset_ids=[3, 4], concurrency=2))
+                for _ in range(50):
+                    rows = self.client.get("/api/projects/2/assets/progress").json()
+                    if all(row["status"] == "queued" for row in rows):
+                        break
+                    extra.wait(0.02)
+                self.assertEqual([r["status"] for r in rows], ["queued", "queued"])
+                self.assertFalse(extra.wait(0.15))
+            finally:
+                release.set()
+            self.assertEqual(first.result().status_code, 202)
+            self.assertEqual(second.result().status_code, 202)
+        self.assertEqual(calls, 4)
+        self.assertEqual([r["status"] for r in self.client.get("/api/projects/2/assets/progress").json()],
+                         ["completed", "completed"])
+
+    def test_128_simultaneous_requests(self):
+        with connect(self.database) as db:
+            db.executemany("""
+                INSERT INTO assets (project_id, asset_code, asset_type, name, prompt, prompt_lines, position)
+                VALUES (1, ?, 'prop', '书', '书本', '[]', ?)
+            """, [(f"PR-{i}", i) for i in range(10, 136)])
+            db.commit()
+            ids = [row[0] for row in db.execute("SELECT id FROM assets WHERE project_id = 1")]
+        self.assertEqual(len(ids), 128)
+        barrier = Barrier(128, timeout=15)
+
+        def respond(request):
+            barrier.wait()
+            return httpx.Response(200, json={"data": [{"b64_json": b64encode(self.png).decode()}]})
+
+        self.send.side_effect = respond
+        self.assertEqual(self.generate(asset_ids=ids, concurrency=128).status_code, 202)
+        self.assertFalse(barrier.broken)
+        self.assertEqual(self.send.call_count, 128)
+        self.assertEqual({row["status"] for row in self.client.get(self.url + "/progress").json()}, {"completed"})
+
+    def test_invalid_concurrency_rejected(self):
+        for invalid in (0, -1, 129, 1.5, True):
+            self.assertEqual(self.generate(concurrency=invalid).status_code, 422)
+        self.send.assert_not_called()
 
     def test_invalid_or_busy_batch_never_sent(self):
         self.assertEqual(self.generate(model="unknown").status_code, 422)

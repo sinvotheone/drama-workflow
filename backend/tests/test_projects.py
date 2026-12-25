@@ -158,6 +158,7 @@ class MigrationTests(unittest.TestCase):
                 cached = client.post("/api/projects/asset-preview", json=dict(name="a.md", content=card)).text
             with connect(path) as db:
                 db.executescript("""
+                    DROP TABLE asset_images;
                     DROP TABLE assets;
                     ALTER TABLE project_documents DROP COLUMN asset_error;
                     ALTER TABLE project_documents ADD COLUMN assets_json TEXT;
@@ -200,6 +201,6 @@ class MigrationTests(unittest.TestCase):
             with connect(path) as db:
                 tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
                 self.assertEqual(tables - {"sqlite_sequence"}, {
-                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings", "assets",
+                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings", "assets", "asset_images",
                 })
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

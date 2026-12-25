@@ -1,6 +1,8 @@
+import asyncio
 import ipaddress
 import socket
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -30,6 +32,7 @@ def build_image_request(db: sqlite3.Connection, channel_id: int, params: ImagePa
     return protocol.build_request(connection, params)
 
 
+MAX_CONCURRENCY = 128
 MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -96,37 +99,72 @@ def save_image(folder: Path, asset_id: int, content: bytes) -> str:
     return path.as_posix()
 
 
-def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
-                   jobs: list[tuple[int, ImageParams]]):
-    with connect(database) as db, httpx.Client(timeout=600, trust_env=False) as client:
-        for asset_id, params in jobs:
-            with db:
-                claimed = db.execute("""
-                    UPDATE assets SET status = 'generating', updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ? AND status = 'queued'
-                """, (asset_id,))
-            if not claimed.rowcount:
-                continue
-            path = error = None
-            try:
-                request = protocol.build_request(connection, params)
-                result = protocol.parse_response(read_response(client, request, MAX_BYTES * 2))
-                content = result if isinstance(result, bytes) else download(result)
-                path = save_image(folder, asset_id, content)
-            except httpx.HTTPStatusError as exc:
-                error = f"渠道或图片下载请求失败（HTTP {exc.response.status_code}）"
-            except httpx.TimeoutException:
-                error = "请求超时，请先核对渠道记录，避免重复计费"
-            except (httpx.HTTPError, socket.gaierror):
-                error = "无法连接渠道或图片下载地址"
-            except OSError:
-                error = "保存图片失败，请检查项目目录和磁盘空间"
-            except ValueError as exc:
-                error = str(exc) if type(exc) is ValueError else "图片响应无效"
-            except Exception:
-                error = "图片处理失败，请检查渠道配置和响应格式"
-            with db:
-                db.execute("""
-                    UPDATE assets SET status = ?, generation_error = ?, image_path = COALESCE(?, image_path),
-                                      updated_at = CURRENT_TIMESTAMP WHERE id = ?
-                """, ("failed" if error else "completed", error, path, asset_id))
+class ChannelQueue:
+    """One shared limit per channel. Lowering it lets in-flight requests finish."""
+
+    def __init__(self):
+        self.limit = 1
+        self.active = 0
+        self.condition = asyncio.Condition()
+
+    async def run(self, executor: ThreadPoolExecutor, operation, *args):
+        async with self.condition:
+            await self.condition.wait_for(lambda: self.active < self.limit)
+            self.active += 1
+        try:
+            await asyncio.get_running_loop().run_in_executor(executor, operation, *args)
+        finally:
+            async with self.condition:
+                self.active -= 1
+                self.condition.notify(1)
+
+
+async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
+                         jobs: list[tuple[int, ImageParams]], queue: ChannelQueue, concurrency: int):
+    async with queue.condition:
+        queue.limit = concurrency
+        queue.condition.notify_all()
+    capacity = min(len(jobs), MAX_CONCURRENCY)
+    limits = httpx.Limits(max_connections=capacity, max_keepalive_connections=min(capacity, 20))
+    with (ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="image") as executor,
+          httpx.Client(timeout=600, trust_env=False, limits=limits) as client):
+        await asyncio.gather(*(queue.run(executor, generate_one, database, folder, protocol, connection,
+                                         client, asset_id, params) for asset_id, params in jobs))
+
+
+def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
+                 client: httpx.Client, asset_id: int, params: ImageParams):
+    with connect(database) as db:
+        with db:
+            claimed = db.execute("""
+                UPDATE assets SET status = 'generating', updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'queued'
+            """, (asset_id,))
+        if not claimed.rowcount:
+            return
+        path = error = None
+        try:
+            request = protocol.build_request(connection, params)
+            result = protocol.parse_response(read_response(client, request, MAX_BYTES * 2))
+            content = result if isinstance(result, bytes) else download(result)
+            path = save_image(folder, asset_id, content)
+        except httpx.HTTPStatusError as exc:
+            error = f"渠道或图片下载请求失败（HTTP {exc.response.status_code}）"
+        except httpx.TimeoutException:
+            error = "请求超时，请先核对渠道记录，避免重复计费"
+        except (httpx.HTTPError, socket.gaierror):
+            error = "无法连接渠道或图片下载地址"
+        except OSError:
+            error = "保存图片失败，请检查项目目录和磁盘空间"
+        except ValueError as exc:
+            error = str(exc) if type(exc) is ValueError else "图片响应无效"
+        except Exception:
+            error = "图片处理失败，请检查渠道配置和响应格式"
+        with db:
+            if path:
+                db.execute("INSERT INTO asset_images (asset_id, image_path, prompt) VALUES (?, ?, ?)",
+                           (asset_id, path, params.prompt))
+            db.execute("""
+                UPDATE assets SET status = ?, generation_error = ?, image_path = COALESCE(?, image_path),
+                                  updated_at = CURRENT_TIMESTAMP WHERE id = ?
+            """, ("failed" if error else "completed", error, path, asset_id))

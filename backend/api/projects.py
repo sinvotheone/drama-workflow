@@ -1,3 +1,4 @@
+from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException
 
 from backend.api.dependencies import DatabaseConnection
@@ -49,3 +50,25 @@ def read_assets(project_id: int, db: DatabaseConnection):
     if library is None:
         raise HTTPException(404, "项目不存在")
     return library
+
+
+class PromptUpdate(BaseModel):
+    prompt: str
+
+
+@router.patch("/{project_id}/assets/{asset_id}/prompt")
+def update_prompt(project_id: int, asset_id: int, change: PromptUpdate, db: DatabaseConnection):
+    prompt = change.prompt.strip()
+    if not prompt or "\0" in prompt:
+        raise HTTPException(422, "请输入有效的生图提示词")
+    with db:
+        row = db.execute("""
+            UPDATE assets SET prompt = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE project_id = ? AND id = ? AND status NOT IN ('queued', 'generating')
+            RETURNING prompt
+        """, (prompt, project_id, asset_id)).fetchone()
+        if row is None:
+            if db.execute("SELECT 1 FROM assets WHERE project_id = ? AND id = ?", (project_id, asset_id)).fetchone():
+                raise HTTPException(409, "请等生图结束后再编辑提示词")
+            raise HTTPException(404, "资产不存在")
+    return dict(row)
