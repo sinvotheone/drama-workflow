@@ -8,5 +8,6 @@ router = APIRouter(prefix="/api")
 
 @router.get("/health")
 def health(db: DatabaseConnection):
+    """check health"""
     check_database(db)
     return {"status": "ok", "database": "sqlite"}

@@ -11,5 +11,5 @@ def get_database(request: Request) -> Iterator[sqlite3.Connection]:
     with connect(request.app.state.database) as db:
         yield db
 
-
 DatabaseConnection = Annotated[sqlite3.Connection, Depends(get_database)]
+"""数据库获取入口 依赖于get_database"""
