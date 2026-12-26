@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -36,6 +36,17 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             db.execute("ALTER TABLE assets ADD COLUMN generation_error TEXT")
         if version < 13:
             _upgrade_to_v13(db)
+        if version < 14:
+            db.execute("""
+                CREATE TABLE storyboard_choices (
+                    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    asset_ids TEXT NOT NULL,
+                    PRIMARY KEY (project_id, position, kind, label)
+                )
+            """)
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

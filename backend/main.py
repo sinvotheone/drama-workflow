@@ -5,7 +5,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import health, images, model_channels, projects, storage
+from backend.api import health, images, model_channels, projects, storage, storyboard
 from backend.config import DATABASE, FRONTEND
 from backend.db.database import connect, initialize_database
 from backend.services.storage import initialize_storage
@@ -31,6 +31,7 @@ def create_app(database: Path = DATABASE) -> FastAPI:
     app.include_router(health.router)
     app.include_router(model_channels.router)
     app.include_router(projects.router)
+    app.include_router(storyboard.router)
     app.include_router(images.router)
     app.include_router(storage.router)
 

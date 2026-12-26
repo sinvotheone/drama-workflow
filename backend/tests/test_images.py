@@ -90,7 +90,8 @@ class ImageTests(unittest.TestCase):
         self.generate().raise_for_status()
         self.assertEqual(json.loads(self.send.call_args.args[0].content)["prompt"], "新书")
         first, second = self.client.get(url + "/images").json()
-        self.assertNotEqual(first["image_path"], second["image_path"])
+        self.assertEqual(first["image_path"], "images/书_PR-01_001.png")
+        self.assertEqual(second["image_path"], "images/书_PR-01_002.png")
         self.assertEqual(self.client.get(self.url).json()["assets"][0]["image_path"], second["image_path"])
         suffix = "/images/" + str(first["id"])
         self.assertEqual(self.client.put(self.url + "/2" + suffix).status_code, 404)
@@ -103,6 +104,18 @@ class ImageTests(unittest.TestCase):
             self.assertIn("书本", reopened.get("/api/projects/1").json()["asset_content"])
         self.assertEqual(self.send.call_count, 2)
 
+    def test_named_image_handles_windows_characters_and_existing_files(self):
+        with connect(self.database) as db:
+            db.execute("UPDATE assets SET name = '陈知年', variant = '9岁｜常态/室内', asset_code = 'CH-01-V01' WHERE id = 1")
+            db.commit()
+        folder = self.database.parent / "projects/1/images"
+        existing = folder / "陈知年_9岁_常态_室内_CH-01-V01_001.png"
+        existing.write_bytes(b"original")
+        self.send.return_value = self.success
+        self.generate().raise_for_status()
+        self.assertEqual(existing.read_bytes(), b"original")
+        self.assertEqual((folder / "陈知年_9岁_常态_室内_CH-01-V01_002.png").read_bytes(), self.png)
+
     def test_v12_recovers_earlier_files(self):
         self.send.return_value = self.success
         self.generate().raise_for_status()
@@ -110,7 +123,7 @@ class ImageTests(unittest.TestCase):
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
-            db.executescript("DROP TABLE asset_images; PRAGMA user_version = 12;")
+            db.executescript("DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
         with TestClient(create_app(self.database)) as reopened:
             self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
             self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])

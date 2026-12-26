@@ -1,11 +1,13 @@
 import asyncio
 import ipaddress
+import re
 import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from itertools import count
 from pathlib import Path
-from uuid import uuid4
+from threading import Lock
 
 import httpx
 from PIL import Image
@@ -32,6 +34,8 @@ def build_image_request(db: sqlite3.Connection, channel_id: int, params: ImagePa
     return protocol.build_request(connection, params)
 
 
+# SQLite permits one writer. Queue only short status transactions, never network or file I/O.
+_image_write = Lock()
 MAX_CONCURRENCY = 128
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -78,7 +82,14 @@ def download_request(target: httpx.URL) -> httpx.Request:
                          extensions={"sni_hostname": target.raw_host.decode()})
 
 
-def save_image(folder: Path, asset_id: int, content: bytes) -> str:
+def image_stem(name: str, variant: str | None, code: str) -> str:
+    label = "_".join(part for part in (name, variant) if part)
+    label = re.sub(r'[<>:"/\\|?*\x00-\x1f｜]+', "_", label)
+    label = re.sub(r"\s*_\s*", "_", label)[:60].strip(" ._")
+    return f"{label}_{code}" if label else code
+
+
+def save_image(folder: Path, stem: str, version: int, content: bytes) -> str:
     if len(content) > MAX_BYTES:
         raise ValueError("图片超过 32 MB")
     try:
@@ -89,14 +100,20 @@ def save_image(folder: Path, asset_id: int, content: bytes) -> str:
             suffix = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}[image.format]
     except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
         raise ValueError("返回的图片损坏或格式不支持") from exc
-    path = Path("images") / f"{asset_id}-{uuid4().hex}.{suffix}"
-    destination = folder / path
-    try:
-        destination.write_bytes(content)
-    except OSError:
-        destination.unlink(missing_ok=True)
-        raise
-    return path.as_posix()
+    for number in count(version):
+        path = Path("images") / f"{stem}_{number:03d}.{suffix}"
+        destination = folder / path
+        try:
+            stream = destination.open("xb")
+        except FileExistsError:
+            continue
+        try:
+            with stream:
+                stream.write(content)
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise
+        return path.as_posix()
 
 
 class ChannelQueue:
@@ -135,19 +152,22 @@ async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, 
 def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
                  client: httpx.Client, asset_id: int, params: ImageParams):
     with connect(database) as db:
-        with db:
+        with _image_write, db:
             claimed = db.execute("""
                 UPDATE assets SET status = 'generating', updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'queued'
-            """, (asset_id,))
-        if not claimed.rowcount:
+                RETURNING name, variant, asset_code
+            """, (asset_id,)).fetchone()
+        if claimed is None:
             return
         path = error = None
         try:
             request = protocol.build_request(connection, params)
             result = protocol.parse_response(read_response(client, request, MAX_BYTES * 2))
             content = result if isinstance(result, bytes) else download(result)
-            path = save_image(folder, asset_id, content)
+            version = db.execute("SELECT count(*) + 1 FROM asset_images WHERE asset_id = ?",
+                                 (asset_id,)).fetchone()[0]
+            path = save_image(folder, image_stem(*claimed), version, content)
         except httpx.HTTPStatusError as exc:
             error = f"渠道或图片下载请求失败（HTTP {exc.response.status_code}）"
         except httpx.TimeoutException:
@@ -160,7 +180,7 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
             error = str(exc) if type(exc) is ValueError else "图片响应无效"
         except Exception:
             error = "图片处理失败，请检查渠道配置和响应格式"
-        with db:
+        with _image_write, db:
             if path:
                 db.execute("INSERT INTO asset_images (asset_id, image_path, prompt) VALUES (?, ?, ?)",
                            (asset_id, path, params.prompt))
