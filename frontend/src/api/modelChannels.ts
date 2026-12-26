@@ -37,9 +37,59 @@ export interface ProbeResult {
   error: string | null
 }
 
+export interface PluginInfo {
+  id: string
+  name: string
+  folder: string
+  version: string
+  author: string
+  enabled: boolean
+  fingerprint: string
+}
+
+export interface PluginSource {
+  name: string
+  version: string
+  filename: string
+  source: string
+  manifest: string | null
+  enabled: boolean
+}
+
+export interface PluginReport {
+  directory: string
+  errors: string[]
+  plugins: PluginInfo[]
+}
+
+export interface VideoModel {
+  id: string
+  name: string
+  capabilities: {
+    modes: string[]
+    durations: number[]
+    resolutions: string[]
+    aspect_ratios: string[]
+    max_images: number
+    max_videos: number
+    max_audios: number
+    max_total_references: number | null
+    max_audio_seconds: number | null
+    audio_requires_image: boolean
+    prompt_max_chars: number | null
+  }
+}
+
 const base = '/settings/channels'
 
 export const modelChannelsApi = {
+  source: (key: string) => request<PluginSource>(base + '/plugins/' + encodeURIComponent(key) + '/source'),
+  plugins: () => request<PluginReport>(base + '/plugins'),
+  scan: () => request<PluginReport>(base + '/plugins/scan', 'POST'),
+  switchPlugin: (plugin: PluginInfo) => request<PluginReport>(base + '/plugins/' + plugin.id, 'PUT',
+    { enabled: !plugin.enabled, fingerprint: plugin.fingerprint }),
+  videoModels: (id: string, data: ChannelProbe) =>
+    request<VideoModel[]>(base + '/video-models?protocol_id=' + encodeURIComponent(id), 'POST', data),
   protocols: () => request<ProtocolCatalog>(base + '/protocols'),
   list: () => request<ModelChannel[]>(base),
   revealKey: (id: number) => request<{ api_key: string }>(base + '/' + id + '/key'),

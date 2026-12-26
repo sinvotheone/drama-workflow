@@ -1,3 +1,5 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -5,7 +7,8 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import health, images, model_channels, projects, storage, storyboard
+from backend.api import health, images, model_channels, projects, storage, storyboard, videos
+from backend.plugins.registry import VideoRegistry
 from backend.config import DATABASE, FRONTEND
 from backend.db.database import connect, initialize_database
 from backend.services.storage import initialize_storage
@@ -14,6 +17,10 @@ from backend.services.storage import initialize_storage
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.image_queues = {}
+    app.state.video_jobs = set()
+    app.state.video_queues = {}
+    app.state.video_pool = ThreadPoolExecutor(max_workers=128, thread_name_prefix="video")
+    app.state.video_plugins = VideoRegistry(app.state.database.parent / "plugins")
     initialize_database(app.state.database)
     with connect(app.state.database) as db:
         initialize_storage(db)
@@ -22,7 +29,19 @@ async def lifespan(app: FastAPI):
                 UPDATE assets SET status = 'failed', generation_error = '服务已重启，请核对渠道记录后再试',
                                   updated_at = CURRENT_TIMESTAMP WHERE status IN ('queued', 'generating')
             """)
-    yield
+            db.execute("""
+                UPDATE video_tasks SET status = CASE WHEN remote_id IS NULL THEN 'failed' ELSE 'paused' END,
+                       error = '服务已重启，请核对渠道记录或继续查询'
+                WHERE status IN ('queued', 'uploading', 'submitting', 'running', 'downloading')
+            """)
+    try:
+        yield
+    finally:
+        jobs = list(app.state.video_jobs)
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+        app.state.video_pool.shutdown(wait=False, cancel_futures=True)
 
 
 def create_app(database: Path = DATABASE) -> FastAPI:
@@ -32,6 +51,7 @@ def create_app(database: Path = DATABASE) -> FastAPI:
     app.include_router(model_channels.router)
     app.include_router(projects.router)
     app.include_router(storyboard.router)
+    app.include_router(videos.router)
     app.include_router(images.router)
     app.include_router(storage.router)
 

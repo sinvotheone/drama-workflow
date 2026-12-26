@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, ref, shallowRef } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef } from 'vue'
+import { request } from '../api/http'
 import { projectsApi, type Storyboard, type StoryBlock, type ShotRef } from '../api/projects'
+import VideoPanel from '../components/projects/VideoPanel.vue'
 import PreviewImage from '../components/projects/PreviewImage.vue'
 
 const props = defineProps<{ projectId: number }>()
@@ -51,7 +53,75 @@ async function load() {
     error.value = cause instanceof Error ? cause.message : '分镜加载失败'
   }
 }
-onActivated(load)
+const checked = ref(new Set<number>())
+const concurrency = ref<number | string>(3)
+const limit = computed(() => Number(concurrency.value))
+const validLimit = computed(() => Number.isInteger(limit.value) && limit.value >= 1 && limit.value <= 128)
+const batchSelection = ref<StoryBlock[]>([])
+const batchPanel = ref<InstanceType<typeof VideoPanel>>()
+const issues = ref<string[]>([])
+const warning = ref<HTMLDialogElement>()
+const stateLabels: Record<string, string> = {
+  queued: '排队中', uploading: '上传中', submitting: '提交中', running: '生成中',
+  downloading: '下载中', failed: '失败', completed: '已完成', paused: '已暂停',
+}
+const states = ref<Record<number, string>>({})
+const active = (pos: number) => ['queued', 'uploading', 'submitting', 'running', 'downloading'].includes(states.value[pos])
+const selectable = computed(() => visible.value.filter(b => !active(b.position)))
+const selected = computed(() => selectable.value.filter(b => checked.value.has(b.position)))
+const allChecked = computed(() => selected.value.length > 0 && selected.value.length === selectable.value.length)
+const progressError = ref('')
+let timer: number | undefined
+let version = 0
+
+async function refreshProgress() {
+  const stamp = ++version
+  window.clearTimeout(timer)
+  try {
+    const rows = await request<{position: number; status: string}[]>(`/projects/${props.projectId}/videos/progress`)
+    if (stamp !== version) return
+    states.value = Object.fromEntries(rows.map(r => [r.position, r.status]))
+    progressError.value = ''
+    if (!rows.some(r => active(r.position))) return
+  } catch {
+    if (stamp !== version) return
+    progressError.value = '进度读取失败，正在重试'
+  }
+  timer = window.setTimeout(refreshProgress, 3000)
+}
+onActivated(() => { load(); refreshProgress() })
+onDeactivated(() => { version++; window.clearTimeout(timer) })
+
+function toggleAll() {
+  const clear = allChecked.value
+  for (const b of selectable.value) {
+    if (clear) checked.value.delete(b.position)
+    else checked.value.add(b.position)
+  }
+}
+
+async function generateBatch() {
+  issues.value = []
+  for (const b of selected.value) {
+    const missing = b.refs.filter(unresolved).map(r => r.label)
+    const ids = new Set(b.refs.flatMap(r => r.ids))
+    const absent = [...ids].filter(id => !assets.value.get(id)?.image_path)
+    if (missing.length) issues.value.push(b.title + ' · 待核对：' + missing.join('、'))
+    if (absent.length) issues.value.push(b.title + ' · 待生图：' + absent.map(id => assets.value.get(id)?.code ?? id).join('、'))
+    if (!ids.size && !missing.length) issues.value.push(b.title + ' · 请至少绑定一张参考图')
+  }
+  if (issues.value.length) warning.value?.showModal()
+  else {
+    batchSelection.value = [...selected.value]
+    await nextTick()
+    batchPanel.value?.open()
+  }
+}
+
+function submitted() {
+  for (const b of batchSelection.value) checked.value.delete(b.position)
+  refreshProgress()
+}
 
 function choose(r: ShotRef) {
   target.value = r
@@ -88,7 +158,25 @@ async function save(ids: number[] | null) {
       <h2>分镜工作台</h2><span class="tag">{{ blocks.length }} 个分镜</span>
       <span v-if="pending">{{ pending }} 个分镜待核对</span>
       <span class="file">{{ board.filename }}</span>
+      <VideoPanel v-if="current" @submitted="refreshProgress" :key="current.position" :block="current" :assets="assets" :project-id="projectId" />
     </div>
+    <div v-if="blocks.length" class="batch">
+      <button class="secondary-button" :disabled="!selectable.length" @click="toggleAll">
+        {{ allChecked ? '取消全选' : '全选' }}{{ review || query.trim() ? '当前结果' : '' }}
+      </button>
+      <span>已选 {{ selected.length }} 个分镜</span>
+      <span v-if="progressError" role="alert">{{ progressError }}</span>
+      <span v-if="!validLimit" role="alert">请输入 1～128 的整数</span>
+      <button class="primary" :disabled="!validLimit || !selected.length" @click="generateBatch">一键生成</button>
+      <label>并发 <input v-model.number="concurrency" type="number" min="1" max="128" required aria-label="视频并发数"></label>
+    </div>
+    <VideoPanel v-if="batchSelection.length" ref="batchPanel" :project-id="projectId" :block="batchSelection[0]"
+      :batch="batchSelection" :assets="assets" :concurrency="limit" @submitted="submitted" />
+    <dialog ref="warning" aria-label="分镜待核对">
+      <h2>请先核对分镜，本批次未提交</h2>
+      <div class="choices"><p v-for="issue in issues" :key="issue">{{ issue }}</p></div>
+      <div class="form-actions"><button class="primary" @click="warning?.close()">返回核对</button></div>
+    </dialog>
     <article v-if="!blocks.length" class="panel fallback">
       <strong>未识别到「## 区块1」格式的标题，以下为原文。</strong>
       <p>{{ board.fallback }}</p>
@@ -98,12 +186,17 @@ async function save(ids: number[] | null) {
         <header><b>分镜列表</b><button class="toggle" :aria-pressed="review" @click="review = !review">只看待核对</button></header>
         <input v-model="query" type="search" placeholder="搜索区块、人物、场景" aria-label="搜索分镜">
         <div class="scroll">
-          <button v-for="b in visible" :key="b.position" class="entry" :aria-current="current === b"
+          <div v-for="b in visible" :key="b.position" class="select-row">
+            <input v-model="checked" type="checkbox" :value="b.position" :disabled="active(b.position)"
+              :aria-label="'选择' + b.title">
+            <button class="entry" :aria-current="current === b"
             @click="position = b.position; reader?.scrollTo(0, 0)">
             <strong>{{ b.title }}</strong><small>{{ b.detail }}</small>
             <span>{{ b.shots }} 个子镜头 · {{ b.refs.length }} 项引用</span>
             <small v-if="count(b)" class="warn">{{ count(b) }} 待核对</small>
-          </button>
+            <small v-if="states[b.position]" class="state">{{ stateLabels[states[b.position]] }}</small>
+            </button>
+          </div>
           <p v-if="!visible.length">没有符合条件的分镜</p>
         </div>
       </aside>
@@ -184,7 +277,14 @@ button { border: 0; background: transparent; color: inherit; }
 .toggle { color: var(--blue); font-size: 13px; padding: 4px 8px; }
 .scroll, .choices { overflow-y: auto; padding: 0 12px 14px; scrollbar-width: thin; }
 input[type=search] { padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; font-size: 13px; width: 100%; }
-.list input { margin: 12px; width: auto; }
+.batch, .select-row { display: flex; align-items: center; gap: 10px; }
+.batch { margin-bottom: 14px; flex-wrap: wrap; color: var(--dim); }
+.batch .primary { margin-left: auto; }
+.batch input { width: 76px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; }
+.select-row input { flex-shrink: 0; margin: 0 0 8px; width: 17px; height: 17px; accent-color: var(--blue); }
+.select-row .entry { min-width: 0; padding: 10px; }
+.state { grid-column: 1 / -1; color: var(--blue); }
+.list input[type=search] { margin: 12px; width: auto; }
 .entry, .reference { display: grid; width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 11px; gap: 7px; margin-bottom: 8px; text-align: left; overflow-wrap: anywhere; }
 .entry { grid-template-columns: 1fr auto; align-items: center; }
 .entry span { font-size: 12px; color: var(--dim); }

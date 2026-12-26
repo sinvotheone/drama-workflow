@@ -1,0 +1,32 @@
+# 视频插件开发指南
+
+在视频渠道编辑器点击「查看源码」，可对照当前插件、插件基类和 [plugin-example.py](./plugin-example.py)。将示例另存为插件目录下的 main.py，并按文件开头的说明创建 manifest.json。当前分镜页的实际视频提交仅接入天悦。
+
+## 本地试用
+
+1. 把 `local-demo` 整个目录复制到设置 → 模型服务 → 视频插件显示的目录。开发环境默认是 `data/plugins/video/local-demo/`。
+2. 点击「重新扫描」，检查来源后启用「本地演示」。演示只读取两个固定模型，不发出网络请求。
+3. 新增视频渠道，选择演示协议，Base URL 填 `https://example.org`，密钥留空。按「从插件读取模型」，勾选需要的模型，保存。
+4. 「测试连接」沿用通用的模型端点探测，会访问网络。离线演示无需执行这一步。
+
+## 入口与信任
+
+每个目录放一个 `manifest.json` 和一个 `main.py`，可以附带本地模型数据。参考同目录的示例。插件 ID 应保持稳定且唯一，渠道用它查找插件。接口版本为 1。主程序会校验清单和入口文件指纹，更新任一文件后需重新扫描并确认启用。请勿修改自动生成的 `enabled-video.json`。
+
+插件是进程内 Python 代码，拥有后端进程的文件和网络权限。只安装可信插件。指纹仅覆盖清单和入口，不能验证作者或外部依赖。启用、重启和重新加载时可能执行模块顶层代码，避免在模块顶层发请求、创建线程或修改文件。停用会阻止新调用，无法撤销已经执行的代码。
+
+## API v1
+
+从 `backend.plugins` 导入类型。入口导出 `class Plugin(VideoPlugin)`，沿用基类构造器。通过 `self.context.connection.base_url` 和 `self.context.connection.api_key` 获取当前渠道的连接信息。用 `self.context.directory` 读取本地数据文件。当前版本使用单文件 Python 入口和主程序依赖，不自动安装依赖。不要在代码或清单中写密钥。
+
+| 同步方法 | 约定 |
+| --- | --- |
+| `get_models()` | 返回 ID 唯一的 VideoModel 列表。固定配置、远程读取或合并由插件决定。 |
+| `prepare_references(request)` | 依据模型和模式处理图片、视频、音频。保留素材顺序，返回提交用的渠道字段字典。 |
+| `submit(request, media)` | 只提交一次，返回远程任务 ID。提交状态未知时禁止自动重复扣费请求。 |
+| `query(task_id)` | 查询一次并返回 TaskResult。状态为 queued、running、completed、failed，进度为 0 到 100，失败需说明原因。 |
+| `download(result, output_path)` | 将成片写入指定文件。仅对可信渠道地址附带密钥，外部下载链接不携带密钥。 |
+
+能力表以每个模型为单位。模式支持 text、reference、first_frame 和 first_last_frame。时长以秒计，比例、分辨率和时长使用可选值列表。未声明的各类素材数量上限默认为 0，首尾帧也占用图片数量。提交前可通过 `request.validate_for(model)` 检查通用限制，渠道的额外限制由插件检查。
+
+本阶段设置页会调用 get_models 并保存勾选的模型 ID。其余四个方法定义了视频任务接口，分镜页尚未开始提交视频任务。插件专用配置表单和公共上传服务尚未接入。

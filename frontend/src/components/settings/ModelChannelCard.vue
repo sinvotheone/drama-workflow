@@ -22,7 +22,7 @@ defineEmits<{ edit: []; test: []; remove: [] }>()
       <ModelProbeStatus v-if="result" :result="result" />
     </div>
     <div class="channel-actions">
-      <button class="secondary-button" type="button" :disabled="testing" @click="$emit('test')">{{ testing ? '测试中…' : '测试' }}</button>
+      <button v-if="channel.protocol_id !== 'tianyue'" class="secondary-button" type="button" :disabled="testing" @click="$emit('test')">{{ testing ? '测试中…' : '测试' }}</button>
       <button class="quiet-button" type="button" :disabled="testing" @click="$emit('edit')">编辑</button>
       <button class="quiet-button" type="button" :disabled="testing" @click="$emit('remove')">删除</button>
     </div>

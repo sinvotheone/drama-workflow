@@ -1,0 +1,9 @@
+{
+  "id": "local-demo",
+  "name": "本地演示（不生成视频）",
+  "type": "video",
+  "version": "1.0.0",
+  "api_version": 1,
+  "author": "Drama Workflow",
+  "entry": "main.py"
+}

@@ -1,0 +1,186 @@
+import asyncio
+import json
+import time
+from threading import Event
+from types import SimpleNamespace
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend.db.database import connect
+from backend.main import create_app
+from backend.services.video_tasks import schedule
+from backend.plugins.tianyue import CATALOG, UPLOAD, parse_catalog
+
+CAT = dict(mode=[{"value": "参考图模式"}], duration=[{"value": "30"}, "5"], ratio=["16:9"],
+           models=[{"value": "w", "label": "演示"}], resolution=[])
+MP4 = b"\x00\x00\x00\x18ftypisom" + bytes(12)
+
+
+class TianyueTests(unittest.TestCase):
+    url = "/api/projects/1/videos"
+
+    def setUp(self):
+        self.db = Path(self.enterContext(TemporaryDirectory())) / "studio.sqlite3"
+        self.client = self.enterContext(TestClient(create_app(self.db)))
+        card = dict(name="a.md", content="## 场景\n### SC-01 教室\n- 场景生成提示词：空景\n- 正面构图提示：平视")
+        story = dict(name="b.md", content="## 区块1（30秒）\n【镜头1】\n场景：教室·内景·日。")
+        self.client.post("/api/projects", json=dict(title="测试", asset=card, storyboard=story)).raise_for_status()
+        Image.new("RGB", (16, 16)).save(self.db.parent / "projects/1/images/a.png")
+        with connect(self.db) as db, db:
+            db.execute("UPDATE assets SET image_path='images/a.png' WHERE id=1")
+        channel = self.client.post("/api/settings/channels", json=dict(
+            name="天悦", kind="video", base_url="https://gateway.example/v1", protocol_id="tianyue",
+            models=["w"], api_key="secret")).json()
+        self.payload = dict(position=0, model="w", duration=30, aspect_ratio="16:9", resolution="auto",
+                            channel_id=channel["id"], prompt="@图片1 教室", images=[dict(id=1, image_path="images/a.png")])
+        self.calls = []
+        self.result = {"data": {"status": "success"}}
+        self.download_status = 200
+        self.enterContext(patch.object(httpx.HTTPTransport, "handle_request", side_effect=self.reply))
+
+    def reply(self, request):
+        request.read()
+        self.calls.append(request)
+        if str(request.url) == CATALOG:
+            return httpx.Response(200, json=CAT)
+        if str(request.url) == UPLOAD:
+            return httpx.Response(200, json={"data": {"download_url": "https://cdn.example/i"}})
+        if request.url.path == "/v1/videos":
+            return httpx.Response(201, json={"task_id": "abc"})
+        if request.url.path == "/v1/videos/abc":
+            return httpx.Response(200, json=self.result)
+        if request.url.path in ("/v1/videos/abc/content", "/movie"):
+            return httpx.Response(self.download_status, content=MP4)
+        raise AssertionError(request.url)
+
+    def wait(self, state):
+        for _ in range(150):
+            row = self.client.get(self.url + "?position=0").json()[0]
+            if row["status"] == state:
+                return row
+            time.sleep(0.02)
+        self.fail(str(row))
+
+    def test_upload_submit_download(self):
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        task = self.wait("completed")
+        self.assertEqual(task["remote_id"], "abc")
+        self.assertEqual(self.client.get(self.url + "/1/file").content, MP4)
+        self.assertEqual(self.client.get("/api/projects/2/videos/1/file").status_code, 404)
+        self.assertEqual([r.headers.get("authorization") for r in self.calls], [None, None] + ["Bearer secret"] * 3)
+        self.assertIn(b"image/jpeg", self.calls[1].content)
+        self.assertEqual(json.loads(self.calls[2].content), dict(
+            model="w", duration=30, video_duration=30, aspect_ratio="16:9", mode="参考图模式",
+            prompt=self.payload["prompt"], image_urls=["https://cdn.example/i"]))
+
+    def test_resume_without_resubmit_and_external_download(self):
+        self.download_status = 503
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.wait("paused")
+        self.download_status = 200
+        self.result = dict(status="completed", result_url="https://8.8.8.8/movie")
+        self.client.post(self.url + "/1/resume").raise_for_status()
+        self.wait("completed")
+        self.assertEqual(sum(r.method == "POST" for r in self.calls), 2)
+        self.assertEqual(self.calls[-1].url.path, "/movie")
+        self.assertNotIn("authorization", self.calls[-1].headers)
+
+    def test_invalid_or_busy(self):
+        for values, status in ((dict(duration=2), 422), (dict(images=[]), 422),
+                               (dict(images=[dict(id=99, image_path="images/a.png")]), 409)):
+            self.assertEqual(self.client.post(self.url, json=self.payload | values).status_code, status)
+        self.assertFalse(any(r.method == "POST" for r in self.calls))
+        self.result = dict(status="queued")
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.wait("running")
+        self.assertEqual(self.client.post(self.url, json=self.payload).status_code, 409)
+
+    def set_blocks(self, count, extra=""):
+        story = "".join(f"## 区块{i+1}（30秒）\n场景：教室·内景·日。\n" for i in range(count))
+        with connect(self.db) as db, db:
+            db.execute("UPDATE project_documents SET storyboard_content=?", (story + extra,))
+
+    def batch(self, positions, concurrency):
+        items = [self.payload | dict(position=i) for i in positions]
+        return self.client.post(self.url + "/batch", json=dict(items=items, concurrency=concurrency))
+
+    def test_review_blocks_whole_batch(self):
+        self.set_blocks(2, "人物：小林")
+        result = self.batch([0, 1], 3)
+        self.assertEqual(result.status_code, 422)
+        self.assertIn("区块2：小林", result.json()["detail"])
+        self.assertEqual(self.client.get(self.url + "/progress").json(), [])
+        for invalid in (0, 129, 1.5, True):
+            self.assertEqual(self.batch([0], invalid).status_code, 422)
+        self.assertEqual(self.batch([0, 0], 1).status_code, 422)
+        self.assertFalse(self.calls)
+        self.client.put("/api/projects/1/storyboard/1/reference",
+                        json=dict(kind="character", label="小林", ids=[])).raise_for_status()
+        with patch("backend.api.videos.schedule") as schedule:
+            self.assertEqual(self.batch([0, 1], 128).status_code, 202)
+            schedule.assert_awaited_once()
+            self.assertEqual(self.batch([0], 1).status_code, 409)
+
+    def test_limit_and_queued_progress(self):
+        self.set_blocks(4)
+        started, release = Event(), Event()
+        def block(plugin, task_id):
+            from backend.plugins import TaskResult
+            started.set()
+            release.wait(timeout=8)
+            return TaskResult(task_id=task_id, status="failed", error="模拟失败")
+        def statuses():
+            return [r["status"] for r in self.client.get(self.url + "/progress").json()]
+        with patch("backend.plugins.tianyue.Tianyue.query", block):
+            try:
+                self.batch([0, 1, 2], 1).raise_for_status()
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self.batch([3, 2], 1).status_code, 409)
+                self.assertCountEqual(statuses(), ["running", "queued", "queued"])
+                self.batch([3], 1).raise_for_status()
+                self.assertCountEqual(statuses(), ["running", "queued", "queued", "queued"])
+            finally:
+                release.set()
+            for _ in range(200):
+                if statuses().count("failed") == 4:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(statuses().count("failed"), 4)
+
+    def test_failure_and_grouped_catalog(self):
+        groups = dict(group=["w", "extra"])
+        self.assertEqual(len(parse_catalog(CAT | dict(models_group=groups))), 2)
+        self.result = dict(status="failed", error={"message": "invalid"})
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.assertEqual(self.wait("failed")["error"], "invalid")
+
+
+class VideoQueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_128_slots_shared_across_batches(self):
+        app = SimpleNamespace(state=SimpleNamespace(video_queues={}, video_jobs=set(), database=None, video_pool=None))
+        running = set()
+        full = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def simulate(database, task, pool):
+            running.add(task)
+            if len(running) == 128:
+                full.set()
+            await finish.wait()
+            running.remove(task)
+
+        with patch("backend.services.video_tasks.run_video", simulate):
+            await schedule(app, 1, [(i,) for i in range(100)], 128)
+            await schedule(app, 1, [(i,) for i in range(100, 130)], 128)
+            await asyncio.wait_for(full.wait(), timeout=3)
+            self.assertEqual(len(running), 128)
+            self.assertEqual(len(app.state.video_jobs), 130)
+            finish.set()
+            await asyncio.gather(*app.state.video_jobs)
+            self.assertEqual(app.state.video_queues[1].active, 0)
