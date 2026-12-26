@@ -7,8 +7,11 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import health, images, model_channels, projects, storage, storyboard, videos
+from backend.api import health, images, model_channels, projects, storage, storyboard, videos, runtime
 from backend.plugins.registry import VideoRegistry
+from backend.services.runtime import read_settings
+from backend.services.video_tasks import Stages
+from backend.uploaders import UploadManager
 from backend.config import DATABASE, FRONTEND
 from backend.db.database import connect, initialize_database
 from backend.services.storage import initialize_storage
@@ -20,10 +23,14 @@ async def lifespan(app: FastAPI):
     app.state.video_jobs = set()
     app.state.video_queues = {}
     app.state.video_pool = ThreadPoolExecutor(max_workers=128, thread_name_prefix="video")
-    app.state.video_plugins = VideoRegistry(app.state.database.parent / "plugins")
     initialize_database(app.state.database)
     with connect(app.state.database) as db:
         initialize_storage(db)
+        settings = read_settings(db)
+        app.state.stages = Stages()
+        await app.state.stages.configure(settings)
+        app.state.uploaders = UploadManager(app.state.database, settings)
+        app.state.video_plugins = VideoRegistry(app.state.database.parent / "plugins", app.state.uploaders)
         with db:
             db.execute("""
                 UPDATE assets SET status = 'failed', generation_error = '服务已重启，请核对渠道记录后再试',
@@ -54,6 +61,7 @@ def create_app(database: Path = DATABASE) -> FastAPI:
     app.include_router(videos.router)
     app.include_router(images.router)
     app.include_router(storage.router)
+    app.include_router(runtime.router)
 
     if (FRONTEND / "index.html").is_file():
         app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

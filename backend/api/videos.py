@@ -63,7 +63,7 @@ def list_tasks(project_id: int, position: int, db: DatabaseConnection):
 
 
 class Batch(BaseModel):
-    concurrency: int = Field(ge=1, le=128, strict=True)
+    concurrency: int | None = Field(default=None, ge=1, le=128, strict=True)
     items: list[Generation] = Field(min_length=1, max_length=1000)
 
 
@@ -145,13 +145,13 @@ async def enqueue(project_id, items, concurrency, request, db):
                 jobs.append((folder, task, item.position, plugin, params, None))
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"{board['blocks'][item.position]['title']} 已有任务在执行，本次未提交") from None
-    await schedule(request.app, data.channel_id, jobs, concurrency)
+    await schedule(request.app, data.channel_id, jobs, concurrency or request.app.state.stages.settings.video_concurrency)
     return [job[1] for job in jobs]
 
 
 @router.post("/batch", status_code=202)
 async def batch_generate(project_id: int, data: Batch, request: Request, db: DatabaseConnection):
-    ids = await enqueue(project_id, data.items, data.concurrency, request, db)
+    ids = await enqueue(project_id, data.items, data.concurrency or request.app.state.stages.settings.video_concurrency, request, db)
     return {"ids": ids}
 
 
@@ -178,7 +178,8 @@ async def resume(project_id: int, task: int, request: Request, db: DatabaseConne
                 raise HTTPException(409, "任务当前无法恢复")
     except sqlite3.IntegrityError:
         raise HTTPException(409, "该分镜已有任务在执行") from None
-    await schedule(request.app, row["channel_id"], [(folder, task, row["position"], plugin, None, row["remote_id"])])
+    await schedule(request.app, row["channel_id"], [(folder, task, row["position"], plugin, None, row["remote_id"])],
+                   request.app.state.stages.settings.video_concurrency)
     return {"id": task}
 
 

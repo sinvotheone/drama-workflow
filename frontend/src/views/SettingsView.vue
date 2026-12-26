@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeSettings from '../components/settings/RuntimeSettings.vue'
 import StorageSettings from '../components/settings/StorageSettings.vue'
 import ModelSettings from '../components/settings/ModelSettings.vue'
 </script>
@@ -9,6 +10,7 @@ import ModelSettings from '../components/settings/ModelSettings.vue'
       <h1>工作台设置</h1>
     </div>
     <StorageSettings />
+    <RuntimeSettings />
     <ModelSettings />
   </main>
 </template>

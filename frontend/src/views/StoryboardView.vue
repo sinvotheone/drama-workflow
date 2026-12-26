@@ -54,9 +54,6 @@ async function load() {
   }
 }
 const checked = ref(new Set<number>())
-const concurrency = ref<number | string>(3)
-const limit = computed(() => Number(concurrency.value))
-const validLimit = computed(() => Number.isInteger(limit.value) && limit.value >= 1 && limit.value <= 128)
 const batchSelection = ref<StoryBlock[]>([])
 const batchPanel = ref<InstanceType<typeof VideoPanel>>()
 const issues = ref<string[]>([])
@@ -166,12 +163,10 @@ async function save(ids: number[] | null) {
       </button>
       <span>已选 {{ selected.length }} 个分镜</span>
       <span v-if="progressError" role="alert">{{ progressError }}</span>
-      <span v-if="!validLimit" role="alert">请输入 1～128 的整数</span>
-      <button class="primary" :disabled="!validLimit || !selected.length" @click="generateBatch">一键生成</button>
-      <label>并发 <input v-model.number="concurrency" type="number" min="1" max="128" required aria-label="视频并发数"></label>
+      <button class="primary" :disabled="!selected.length" @click="generateBatch">一键生成</button>
     </div>
     <VideoPanel v-if="batchSelection.length" ref="batchPanel" :project-id="projectId" :block="batchSelection[0]"
-      :batch="batchSelection" :assets="assets" :concurrency="limit" @submitted="submitted" />
+      :batch="batchSelection" :assets="assets" @submitted="submitted" />
     <dialog ref="warning" aria-label="分镜待核对">
       <h2>请先核对分镜，本批次未提交</h2>
       <div class="choices"><p v-for="issue in issues" :key="issue">{{ issue }}</p></div>
@@ -280,7 +275,6 @@ input[type=search] { padding: 9px 10px; border: 1px solid var(--border); border-
 .batch, .select-row { display: flex; align-items: center; gap: 10px; }
 .batch { margin-bottom: 14px; flex-wrap: wrap; color: var(--dim); }
 .batch .primary { margin-left: auto; }
-.batch input { width: 76px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; }
 .select-row input { flex-shrink: 0; margin: 0 0 8px; width: 17px; height: 17px; accent-color: var(--blue); }
 .select-row .entry { min-width: 0; padding: 10px; }
 .state { grid-column: 1 / -1; color: var(--blue); }

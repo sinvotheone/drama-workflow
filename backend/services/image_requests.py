@@ -54,12 +54,12 @@ def read_response(client: httpx.Client, request: httpx.Request, limit: int) -> h
         response.close()
 
 
-def download(url: str) -> bytes:
+def download(url: str, timeout: float) -> bytes:
     target = httpx.URL(url)
     for _ in range(4):
         request = download_request(target)
         # Do not reuse a TLS connection for another hostname sharing the same IP.
-        with httpx.Client(timeout=120, trust_env=False) as client:
+        with httpx.Client(timeout=timeout, trust_env=False) as client:
             try:
                 return read_response(client, request, MAX_BYTES).content
             except httpx.HTTPStatusError as exc:
@@ -137,14 +137,14 @@ class ChannelQueue:
 
 
 async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
-                         jobs: list[tuple[int, ImageParams]], queue: ChannelQueue, concurrency: int):
+                         jobs: list[tuple[int, ImageParams]], queue: ChannelQueue, concurrency: int, timeout: int):
     async with queue.condition:
         queue.limit = concurrency
         queue.condition.notify_all()
     capacity = min(len(jobs), MAX_CONCURRENCY)
     limits = httpx.Limits(max_connections=capacity, max_keepalive_connections=min(capacity, 20))
     with (ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="image") as executor,
-          httpx.Client(timeout=600, trust_env=False, limits=limits) as client):
+          httpx.Client(timeout=timeout, trust_env=False, limits=limits) as client):
         await asyncio.gather(*(queue.run(executor, generate_one, database, folder, protocol, connection,
                                          client, asset_id, params) for asset_id, params in jobs))
 
@@ -164,7 +164,7 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
         try:
             request = protocol.build_request(connection, params)
             result = protocol.parse_response(read_response(client, request, MAX_BYTES * 2))
-            content = result if isinstance(result, bytes) else download(result)
+            content = result if isinstance(result, bytes) else download(result, client.timeout.read)
             version = db.execute("SELECT count(*) + 1 FROM asset_images WHERE asset_id = ?",
                                  (asset_id,)).fetchone()[0]
             path = save_image(folder, image_stem(*claimed), version, content)

@@ -41,7 +41,6 @@ export type ProjectLibrary = Omit<AssetPreview, 'assets'> & {
 
 export interface GenerationOptions {
   channel_id: number
-  concurrency: number
   model: string
   resolution: string
   aspect_ratio: string

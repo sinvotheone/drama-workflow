@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Mapping
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, model_validator
 
 from backend.protocols.base import Connection
+from backend.uploaders import UploadManager
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Mode = Literal["text", "reference", "first_frame", "first_last_frame"]
@@ -101,6 +102,8 @@ class PluginContext:
     connection: Connection
     directory: Path
     settings: Mapping[str, object] = field(default_factory=dict, repr=False)
+    uploaders: UploadManager | None = field(default=None, repr=False)
+    request_timeout: int = 600
 
 
 class VideoPlugin(ABC):

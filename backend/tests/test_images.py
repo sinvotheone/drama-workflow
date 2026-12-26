@@ -123,7 +123,7 @@ class ImageTests(unittest.TestCase):
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
-            db.executescript("DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
+            db.executescript("DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
         with TestClient(create_app(self.database)) as reopened:
             self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
             self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])

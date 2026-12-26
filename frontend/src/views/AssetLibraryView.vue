@@ -43,9 +43,6 @@ function toggleAll() {
   }
 }
 
-const concurrency = ref<number | string>(3)
-const validLimit = computed(() => typeof concurrency.value === 'number' && Number.isInteger(concurrency.value)
-  && concurrency.value >= 1 && concurrency.value <= 128)
 const generator = ref<InstanceType<typeof GenerateDialog>>()
 const statuses = { pending: '待生成', queued: '排队中', generating: '生成中', completed: '已生成', failed: '生成失败' }
 const busy = (asset: Asset) => asset.status === 'queued' || asset.status === 'generating'
@@ -170,12 +167,7 @@ async function show(asset: Asset) {
           <button class="secondary-button" :disabled="!visibleCodes.length" @click="toggleAll">
             {{ allChecked ? '取消全选' : '全选' }}{{ filter !== 'all' || search.trim() ? '当前结果' : '' }}
           </button>
-          <button class="generate" :disabled="!targets.length || !validLimit" @click="generator?.open(targets)">开始生图</button>
-          <label class="concurrency" title="同一渠道同时生成的最大张数，所有批次共享">
-            并发<input v-model.number="concurrency" type="number" min="1" max="128" required
-              :aria-invalid="!validLimit" aria-label="生图并发数">
-          </label>
-          <span v-if="!validLimit" role="alert" class="stats">请输入 1 至 128 的整数</span>
+          <button class="generate" :disabled="!targets.length" @click="generator?.open(targets)">开始生图</button>
         </div>
       </div>
       <p v-if="progressError" role="alert">{{ progressError }}</p>
@@ -232,23 +224,20 @@ async function show(asset: Asset) {
           <p class="full" tabindex="0">{{ selected.prompt }}</p>
           <div class="form-actions">
             <button class="secondary-button" :disabled="switching" @click="dialog?.close()">关闭</button>
-            <button class="generate" :disabled="busy(selected) || switching || !validLimit" @click="generator?.open([selected])">
+            <button class="generate" :disabled="busy(selected) || switching" @click="generator?.open([selected])">
               {{ busy(selected) ? statuses[selected.status] : selected.image_path ? '重新生图' : '开始生图' }}
             </button>
           </div>
         </template>
       </template>
     </dialog>
-    <GenerateDialog ref="generator" :concurrency="Number(concurrency)" :project-id="projectId" @queued="queued" />
+    <GenerateDialog ref="generator" :project-id="projectId" @queued="queued" />
   </div>
 </template>
 
 <style scoped>
 .toolbar, .filters, .batch, .actions, h2, h3, .name, .more { display: flex; align-items: center; gap: 10px; }
 .batch { justify-content: space-between; flex-wrap: wrap; }
-.concurrency { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font-size: 14px; }
-.concurrency input { width: 76px; height: 39px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--ink); }
-.concurrency input:invalid { border-color: #ae3434; }
 .actions { flex-wrap: wrap; margin-left: auto; }
 .card { isolation: isolate; position: relative; min-width: 0; }
 .check {

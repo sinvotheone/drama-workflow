@@ -30,3 +30,18 @@
 能力表以每个模型为单位。模式支持 text、reference、first_frame 和 first_last_frame。时长以秒计，比例、分辨率和时长使用可选值列表。未声明的各类素材数量上限默认为 0，首尾帧也占用图片数量。提交前可通过 `request.validate_for(model)` 检查通用限制，渠道的额外限制由插件检查。
 
 本阶段设置页会调用 get_models 并保存勾选的模型 ID。其余四个方法定义了视频任务接口，分镜页尚未开始提交视频任务。插件专用配置表单和公共上传服务尚未接入。
+
+
+## 共享上传服务
+
+在插件的 prepare_references 中可以按参考项顺序获取 TOS 链接。
+
+```python
+def prepare_references(self, request):
+    uploads = self.context.uploaders
+    return {"image_urls": [uploads.upload("tos", ref.path).url for ref in request.references]}
+```
+
+用户在「设置 → 任务与上传」填写区域、Endpoint、存储桶和密钥。需要上传和读取对象的权限。内置天悦插件使用自己的图床，无需配置 TOS。插件发起 HTTP 请求时可用 self.context.request_timeout 作为超时秒数。
+
+同一存储配置下，内容和扩展名相同的文件可跨项目复用。接近过期时，TOS 会检查对象并重新签名，只有对象丢失时才重新上传。清除密钥只删除本机 TOS 缓存，云端 drama-workflow/ 中的文件可通过存储桶生命周期管理。数据库包含明文密钥和临时链接，请妥善保管，避免记录完整链接。

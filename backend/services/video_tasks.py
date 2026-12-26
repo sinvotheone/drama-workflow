@@ -1,5 +1,7 @@
 import asyncio
 import time
+import random
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -17,7 +19,7 @@ def update(database, task, status, *, remote_id=None, error=None, path=None):
 
 
 async def run_video(database: Path, folder: Path, task: int, position: int, plugin: VideoPlugin,
-                    request: VideoRequest | None, remote_id: str | None, pool, interval=20):
+                    request: VideoRequest | None, remote_id: str | None, pool, stages):
     def call(operation, *args):
         return asyncio.get_running_loop().run_in_executor(pool, operation, *args)
 
@@ -25,8 +27,9 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
     temporary = folder / "videos" / f".{task}.part"
     try:
         if request is not None:
-            update(database, task, "uploading")
-            media = await call(plugin.prepare_references, request)
+            async with stages.upload.slot():
+                update(database, task, "uploading")
+                media = await call(plugin.prepare_references, request)
             phase = "提交"
             update(database, task, "submitting")
             remote_id = await call(plugin.submit, request, media)
@@ -34,10 +37,11 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
                 raise ValueError("缺少任务号")
             update(database, task, "running", remote_id=remote_id)
         phase = "查询"
-        deadline = time.monotonic() + 3600
+        deadline = time.monotonic() + stages.settings.poll_timeout
         while time.monotonic() < deadline:
             try:
-                result = await call(plugin.query, remote_id)
+                async with stages.poll.slot():
+                    result = await call(plugin.query, remote_id)
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code < 500 and exc.response.status_code != 429:
                     raise
@@ -51,12 +55,14 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
                     phase = "下载"
                     update(database, task, "downloading")
                     filename = f"videos/分镜{position + 1:03d}_{task}.mp4"
-                    await call(plugin.download, result, temporary)
+                    async with stages.download.slot():
+                        await call(plugin.download, result, temporary)
                     temporary.replace(folder / filename)
                     update(database, task, "completed", path=filename)
                     return
-            await asyncio.sleep(interval)
-        update(database, task, "paused", error="轮询已满一小时，可继续查询")
+            interval = stages.settings.poll_interval * random.uniform(0.9, 1.1)
+            await asyncio.sleep(min(interval, max(0, deadline - time.monotonic())))
+        update(database, task, "paused", error="轮询已达到时间上限，可继续查询")
     except (Exception, SystemExit) as exc:
         detail = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
         message = f"{phase}失败（{detail}）"
@@ -75,16 +81,40 @@ class VideoQueue:
         self.active = 0
         self.condition = asyncio.Condition()
 
-    async def run(self, app, args):
+    async def resize(self, limit):
+        async with self.condition:
+            self.limit = limit
+            self.condition.notify_all()
+
+    @asynccontextmanager
+    async def slot(self):
         async with self.condition:
             await self.condition.wait_for(lambda: self.active < self.limit)
             self.active += 1
         try:
-            await run_video(app.state.database, *args, pool=app.state.video_pool)
+            yield
         finally:
             async with self.condition:
                 self.active -= 1
                 self.condition.notify(1)
+
+
+class Stages:
+    def __init__(self):
+        self.upload = VideoQueue()
+        self.poll = VideoQueue()
+        self.download = VideoQueue()
+
+    async def configure(self, settings):
+        self.settings = settings
+        await self.upload.resize(settings.upload_concurrency)
+        await self.poll.resize(settings.poll_concurrency)
+        await self.download.resize(settings.download_concurrency)
+
+
+async def run_queued(queue, app, args):
+    async with queue.slot():
+        await run_video(app.state.database, *args, pool=app.state.video_pool, stages=app.state.stages)
 
 
 async def schedule(app, channel_id, jobs, concurrency=None):
@@ -94,6 +124,6 @@ async def schedule(app, channel_id, jobs, concurrency=None):
             queue.limit = concurrency
             queue.condition.notify_all()
         for args in jobs:
-            job = asyncio.create_task(queue.run(app, args))
+            job = asyncio.create_task(run_queued(queue, app, args))
             app.state.video_jobs.add(job)
             job.add_done_callback(app.state.video_jobs.discard)

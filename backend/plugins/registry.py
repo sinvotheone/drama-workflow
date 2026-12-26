@@ -78,7 +78,8 @@ def load(entry: Entry, source: bytes) -> type[VideoPlugin]:
 class VideoRegistry:
     """Per-application registry for explicitly trusted, single-file Python plugins."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, uploaders=None):
+        self.uploaders = uploaders
         self.root = directory / "video"
         self.root.mkdir(parents=True, exist_ok=True)
         self.config = directory / "enabled-video.json"
@@ -189,11 +190,15 @@ class VideoRegistry:
             return {TIANYUE.id: TIANYUE} | {key: e.manifest for key, e in self.entries.items() if e.implementation}
 
     def create(self, key: str, connection: Connection) -> VideoPlugin:
+        def context(directory):
+            return PluginContext(connection, directory, uploaders=self.uploaders,
+                                 request_timeout=self.uploaders.settings.request_timeout if self.uploaders else 600)
+
         if key == TIANYUE.id:
-            return Tianyue(PluginContext(connection, Path(__file__).parent))
+            return Tianyue(context(Path(__file__).parent))
         with self.lock:
             entry = self.entries.get(key)
             if not entry or not entry.implementation:
                 raise ValueError("视频插件未启用")
             cls, directory = entry.implementation, entry.directory
-        return cls(PluginContext(connection, directory))
+        return cls(context(directory))

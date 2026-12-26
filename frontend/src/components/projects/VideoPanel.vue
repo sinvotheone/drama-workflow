@@ -5,7 +5,7 @@ import { modelChannelsApi, type ModelChannel, type VideoModel } from '../../api/
 import type { StoryBlock, ReferenceAsset } from '../../api/projects'
 
 const props = defineProps<{ projectId: number; block: StoryBlock; assets: Map<number, ReferenceAsset>
-  batch?: StoryBlock[]; concurrency?: number }>()
+  batch?: StoryBlock[] }>()
 const emit = defineEmits<{ submitted: [] }>()
 const url = `/projects/${props.projectId}/videos`
 const states = { queued: '排队中', uploading: '上传参考图', submitting: '提交中', running: '生成中', downloading: '下载中',
@@ -118,7 +118,7 @@ async function submit(task?: Task) {
         prompt: mappingFor(block, ids) + '\n\n' + block.content.trim(),
         images: ids.map(id => ({ id, image_path: props.assets.get(id)?.image_path })),
       }))
-      await request(url + '/batch', 'POST', { items, concurrency: props.concurrency })
+      await request(url + '/batch', 'POST', { items })
       dialog.value?.close()
       emit('submitted')
       return
@@ -140,7 +140,7 @@ async function submit(task?: Task) {
 <template>
   <button v-if="!batch" class="primary" @click="open">{{ active ? states[active.status] : '生成视频' }}</button>
   <dialog ref="dialog" @cancel="busy && $event.preventDefault()" aria-label="分镜视频">
-    <header><h2>{{ batch ? '批量生成 · ' + batch.length + ' 个分镜 · 并发 ' + concurrency : block.title + ' · 视频生成' }}</h2><button class="secondary-button" :disabled="busy" @click="dialog?.close()">关闭</button></header>
+    <header><h2>{{ batch ? '批量生成 · ' + batch.length + ' 个分镜' : block.title + ' · 视频生成' }}</h2><button class="secondary-button" :disabled="busy" @click="dialog?.close()">关闭</button></header>
     <div v-for="t in tasks" :key="t.id" class="task">
       <span>#{{ t.id }} · {{ t.model }} · {{ states[t.status] }} {{ t.remote_id }}</span>
       <button v-if="t.status === 'paused'" class="secondary-button" :disabled="!!active || busy" @click="submit(t)">继续查询和下载</button>

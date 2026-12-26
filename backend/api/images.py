@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/projects/{project_id}/assets")
 class GenerationInput(BaseModel):
     asset_ids: list[int] = Field(min_length=1, max_length=1000)
     channel_id: int
-    concurrency: int = Field(default=1, ge=1, le=MAX_CONCURRENCY, strict=True)
+    concurrency: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY, strict=True)
     model: str
     aspect_ratio: str = "16:9"
     resolution: Literal["1K", "2K", "4K"] = "2K"
@@ -57,7 +57,8 @@ def generate(project_id: int, options: GenerationInput, db: DatabaseConnection,
         """, [(i,) for i in ids])
     queue = request.app.state.image_queues.setdefault(options.channel_id, ChannelQueue())
     tasks.add_task(generate_batch, request.app.state.database, folder, protocol, connection, jobs,
-                   queue, options.concurrency)
+                   queue, options.concurrency or request.app.state.stages.settings.image_concurrency,
+                   request.app.state.stages.settings.request_timeout)
     return {"queued": len(jobs)}
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -71,6 +71,17 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             db.execute("DROP INDEX IF EXISTS one_active_video")
             db.execute("""CREATE UNIQUE INDEX one_active_video ON video_tasks(project_id, position)
                           WHERE status IN ('queued', 'uploading', 'submitting', 'running', 'downloading')""")
+        if version < 17:
+            db.execute("""CREATE TABLE runtime_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1), config TEXT NOT NULL,
+                access_key TEXT NOT NULL, secret_key TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE upload_cache (
+                provider TEXT NOT NULL, account_id TEXT NOT NULL, file_hash TEXT NOT NULL,
+                object_key TEXT, url TEXT NOT NULL, expires_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                PRIMARY KEY (provider, account_id, file_hash)
+            )""")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
