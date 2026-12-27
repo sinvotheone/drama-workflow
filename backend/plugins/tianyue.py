@@ -1,11 +1,16 @@
 """Tianyue v3 reference video adapter."""
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+from PIL import Image
 
 from backend.plugins.base import Capabilities, TaskResult, VideoModel, VideoPlugin, VideoRequest
-from backend.services.image_requests import download_request
+from backend.plugins.download import download_mp4
+from backend.uploaders import UploadResult
+
+UPLOAD = "https://imageproxy.zhongzhuan.chat/api/upload"
 
 CATALOG = "http://model.tianyue.xyz:1530/get_model/video_w"
 DEFAULT_RESOLUTION = "auto"
@@ -28,6 +33,7 @@ def parse_catalog(body):
         raise ValueError("模型目录未提供参考图模式")
     groups = list((body.get("models_group") or {}).values()) + [body.get("models")]
     caps = Capabilities(
+        upload_notice="参考图片将上传到第三方公开图床 imageproxy.zhongzhuan.chat。",
         modes=("reference",), durations=[int(v) for v, _ in options(body["duration"])],
         aspect_ratios=[v for v, _ in options(body["ratio"])],
         resolutions=[v for v, _ in options(body.get("resolution"))] or [DEFAULT_RESOLUTION],
@@ -60,12 +66,34 @@ class Tianyue(VideoPlugin):
         response.raise_for_status()
         return parse_catalog(response.json())
 
+    def validate_request(self, request, model):
+        if not self.context.connection.api_key:
+            raise ValueError("请填写渠道 API Key")
+        if httpx.URL(self.context.connection.base_url).query:
+            raise ValueError("天悦网关地址不能含查询参数")
+
+    def upload_image(self, path):
+        with Image.open(path) as image:
+            image.thumbnail((2048, 2048))
+            buf = BytesIO()
+            image.convert("RGB").save(buf, "JPEG", quality=93)
+        response = httpx.post(UPLOAD, files={"file": ("image.jpg", buf.getvalue(), "image/jpeg")},
+                              timeout=self.context.request_timeout)
+        response.raise_for_status()
+        data = response.json()
+        nested = data.get("data") or {}
+        url = data.get("url") or nested.get("download_url") or nested.get("url")
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            raise ValueError("图床未返回图片地址")
+        return UploadResult(url, data.get("fileName") or nested.get("fileName"))
+
     def prepare_references(self, request: VideoRequest) -> dict:
         urls = []
         for ref in request.references:
             if ref.kind != "image":
                 raise ValueError("仅支持图片")
-            urls.append(self.context.uploaders.upload("tianyue", ref.path).url)
+            urls.append(self.context.uploaders.upload_custom(
+                "tianyue", UPLOAD + "|jpeg-2048-q93", ref.path, self.upload_image).url)
         return {"image_urls": urls}
 
     def submit(self, request: VideoRequest, media: dict) -> str:
@@ -104,32 +132,8 @@ class Tianyue(VideoPlugin):
         content = self.endpoint + "/" + quote(result.task_id, safe="") + "/content"
         if result.result_url and result.result_url != content:
             try:
-                self._stream(result.result_url, {}, output_path)
+                download_mp4(result.result_url, {}, output_path, self.context.request_timeout)
                 return
             except (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError):
                 pass
-        self._stream(content, self.headers, output_path)
-
-    def _stream(self, url, auth, path):
-        target = httpx.URL(url)
-        for hop in range(5):
-            request = (httpx.Request("GET", target, headers=auth) if auth and hop == 0
-                       else download_request(target))
-            with httpx.Client(timeout=self.context.request_timeout, trust_env=False) as client:
-                response = client.send(request, stream=True)
-                try:
-                    if response.has_redirect_location:
-                        target = target.join(response.headers["location"])
-                        continue
-                    response.raise_for_status()
-                    with path.open("wb") as stream:
-                        for block in response.iter_bytes(256 * 1024):
-                            if stream.tell() == 0 and block[4:8] != b"ftyp":
-                                raise ValueError("响应不是 MP4 视频")
-                            stream.write(block)
-                        if stream.tell() < 16:
-                            raise ValueError("视频内容为空")
-                    return
-                finally:
-                    response.close()
-        raise ValueError("视频重定向次数过多")
+        download_mp4(content, self.headers, output_path, self.context.request_timeout)

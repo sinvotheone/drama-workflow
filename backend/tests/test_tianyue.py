@@ -15,8 +15,7 @@ from PIL import Image
 from backend.db.database import connect
 from backend.main import create_app
 from backend.services.video_tasks import schedule
-from backend.plugins.tianyue import CATALOG, parse_catalog
-from backend.uploaders.providers import UPLOAD
+from backend.plugins.tianyue import CATALOG, UPLOAD, parse_catalog
 
 CAT = dict(mode=[{"value": "参考图模式"}], duration=[{"value": "30"}, "5"], ratio=["16:9"],
            models=[{"value": "w", "label": "演示"}], resolution=[])

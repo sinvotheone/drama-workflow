@@ -1,7 +1,6 @@
 import asyncio
 import sqlite3
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -45,12 +44,13 @@ def project_folder(db, project_id):
 
 def channel_plugin(request, db, channel_id):
     channel = get_connection_settings(db, channel_id)
-    if not channel or channel["kind"] != "video" or channel["protocol_id"] != "tianyue":
-        raise HTTPException(422, "请选择 Tianyue 视频渠道")
-    if not channel["api_key"]:
-        raise HTTPException(422, "请先填写渠道 API Key")
-    plugin = request.app.state.video_plugins.create(channel["protocol_id"],
-                                                    Connection(channel["base_url"], channel["api_key"]))
+    if not channel or channel["kind"] != "video" or not channel["protocol_id"]:
+        raise HTTPException(422, "请选择已配置插件的视频渠道")
+    try:
+        plugin = request.app.state.video_plugins.create(
+            channel["protocol_id"], Connection(channel["base_url"], channel["api_key"]))
+    except (Exception, SystemExit):
+        raise HTTPException(422, "无法加载视频插件，请检查插件是否启用") from None
     return channel, plugin
 
 
@@ -102,8 +102,6 @@ async def enqueue(project_id, items, concurrency, request, db):
         raise HTTPException(422, "同一批次请选择相同渠道和模型")
     folder = project_folder(db, project_id)
     channel, plugin = channel_plugin(request, db, data.channel_id)
-    if httpx.URL(channel["base_url"]).query:
-        raise HTTPException(422, "天悦网关地址不能含查询参数")
     if not db.execute("SELECT 1 FROM model_channel_models WHERE channel_id=? AND model=?",
                       (data.channel_id, data.model)).fetchone():
         raise HTTPException(422, "模型未在渠道中启用")
@@ -123,7 +121,7 @@ async def enqueue(project_id, items, concurrency, request, db):
                 for item in items]
     try:
         models = await asyncio.to_thread(plugin.get_models)
-    except Exception:
+    except (Exception, SystemExit):
         raise HTTPException(502, "无法读取渠道模型目录，请稍后重试") from None
     model = next((m for m in models if m.id == data.model), None)
     if not model:
@@ -131,8 +129,11 @@ async def enqueue(project_id, items, concurrency, request, db):
     for item, params in zip(items, prepared):
         try:
             params.validate_for(model)
+            await asyncio.to_thread(plugin.validate_request, params, model)
         except ValueError as exc:
             raise HTTPException(422, f"{board['blocks'][item.position]['title']} {exc}") from exc
+        except (Exception, SystemExit):
+            raise HTTPException(422, f"{board['blocks'][item.position]['title']} 插件校验失败") from None
     jobs = []
     try:
         with db:

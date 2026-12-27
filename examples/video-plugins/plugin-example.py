@@ -39,9 +39,17 @@ class Plugin(VideoPlugin):
             )
         ]
 
+    def validate_request(self, request: VideoRequest, model: VideoModel) -> None:
+        # 可选。通用检查通过后执行，整批校验完才会开始上传。
+        if not self.context.connection.api_key:
+            raise ValueError("请先填写渠道密钥")
+
     def prepare_references(self, request: VideoRequest) -> dict:
         # 按原顺序上传图片，让 @图片1 始终对应第一项。
-        # 请替换为实际上传逻辑，不要将渠道密钥发送给第三方图床。
+        # 共享 TOS 可使用 self.context.uploaders.upload("tos", ref.path).url
+        # 自定义图床回调接收 Path 并返回 backend.uploaders.UploadResult(url)。
+        # self.context.uploaders.upload_custom("my-video", account_scope, ref.path, self.upload_image)
+        # account_scope 需区分网关、账号与图片处理参数。不要将渠道密钥发送给第三方图床。
         if request.references:
             raise NotImplementedError("请实现参考素材上传")
         return {}

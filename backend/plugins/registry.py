@@ -63,7 +63,7 @@ def load(entry: Entry, source: bytes) -> type[VideoPlugin]:
         cls = getattr(module, "Plugin", None)
         if not inspect.isclass(cls) or not issubclass(cls, VideoPlugin) or inspect.isabstract(cls):
             raise TypeError("缺少完整的 Plugin 类")
-        for method in VideoPlugin.__abstractmethods__:
+        for method in VideoPlugin.__abstractmethods__ | {'validate_request'}:
             impl = getattr(cls, method)
             if inspect.iscoroutinefunction(impl):
                 raise TypeError("需要同步插件方法")

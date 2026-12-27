@@ -17,6 +17,8 @@ class Contract(BaseModel):
 
 
 class Capabilities(Contract):
+    upload_notice: str = ""
+    note: str = ""
     modes: tuple[Mode, ...] = Field(min_length=1)
     durations: tuple[PositiveInt, ...] = Field(min_length=1)
     resolutions: tuple[Text, ...] = Field(min_length=1)
@@ -109,6 +111,9 @@ class PluginContext:
 class VideoPlugin(ABC):
     def __init__(self, context: PluginContext):
         self.context = context
+
+    def validate_request(self, request: VideoRequest, model: VideoModel) -> None:
+        """Optional preflight. Raise ValueError with a user-safe message before any upload."""
 
     @abstractmethod
     def get_models(self) -> list[VideoModel]:

@@ -7,14 +7,14 @@ from threading import Lock
 from backend.db.database import connect
 from backend.services.runtime import RuntimeSettings
 from .expiry import expires_at
-from .providers import Provider, TianyueHost, TosHost, UploadResult
+from .providers import Provider, TosHost, UploadResult
 
 
 class UploadManager:
     def __init__(self, database: Path, settings: RuntimeSettings):
         self.database = database
         self.settings = settings
-        self.providers: dict[str, Provider] = {"tianyue": TianyueHost(), "tos": TosHost()}
+        self.providers: dict[str, Provider] = {"tos": TosHost()}
         self.lock = Lock()
         self.pending: dict[tuple, Future] = {}
 
@@ -29,6 +29,17 @@ class UploadManager:
         scope = adapter.scope(settings)
         if provider == "tos":
             scope += "|" + path.suffix.lower()
+        return self._cached(provider, scope, path, settings,
+                            lambda previous: adapter.upload(path, settings, previous))
+
+    def upload_custom(self, provider: str, account_id: str, path: Path, uploader) -> UploadResult:
+        """The callback receives a Path and returns an UploadResult. Only store hashed scopes."""
+        if not provider or provider == "tos" or not account_id:
+            raise ValueError("请提供独立的上传服务和账号范围")
+        path = Path(path)
+        return self._cached(provider, account_id, path, self.settings, lambda _: uploader(path))
+
+    def _cached(self, provider, scope, path, settings, send):
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         key = (provider, hashlib.sha256(scope.encode()).hexdigest(), digest)
@@ -40,7 +51,7 @@ class UploadManager:
         if not owner:
             return future.result()
         try:
-            result = self._resolve(key, adapter, path, settings)
+            result = self._resolve(key, send, settings)
             future.set_result(result)
             return result
         except BaseException as exc:
@@ -50,7 +61,7 @@ class UploadManager:
             with self.lock:
                 del self.pending[key]
 
-    def _resolve(self, key, adapter, path, settings):
+    def _resolve(self, key, send, settings):
         with connect(self.database) as db:
             row = db.execute("""
                 SELECT object_key, url, expires_at, updated_at FROM upload_cache
@@ -65,7 +76,9 @@ class UploadManager:
             expiry = min(row["expires_at"], cutoff)
             if expiry > now + settings.url_margin:
                 return UploadResult(row["url"], row["object_key"], expiry)
-        result = adapter.upload(path, settings, row["object_key"] if row else None)
+        result = send(row["object_key"] if row else None)
+        if not isinstance(result, UploadResult) or not result.url.startswith(("https://", "http://")):
+            raise ValueError("上传服务未返回有效地址")
         now = int(time.time())
         expiry = expires_at(result.url, now + ttl)
         if result.expires_at is not None:

@@ -202,9 +202,13 @@ function cancel() {
           <div v-if="discovered?.length" class="discovered">
             <label v-for="item in discovered" :key="item.id">
               <input v-model="draft.models" type="checkbox" :value="item.id">
-              <span>{{ item.name }} · {{ item.id }}
+              <span>{{ item.name }}<template v-if="item.name !== item.id"> · {{ item.id }}</template>
                 <small>{{ item.capabilities.resolutions.map(r => r === 'auto' ? '渠道默认' : r).join(' / ') }} · {{ item.capabilities.durations.join('、') }} 秒
                   · {{ item.capabilities.aspect_ratios.join(' / ') }}</small>
+                <small v-if="item.capabilities.modes.includes('reference') && item.capabilities.max_images">
+                  参考图上限 {{ Math.min(item.capabilities.max_images, item.capabilities.max_total_references ?? 128) }} 张 · {{ item.capabilities.upload_notice }}
+                </small>
+                <small v-else>当前分镜页不支持该型号的生成模式</small>
               </span>
             </label>
           </div>

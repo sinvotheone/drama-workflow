@@ -66,6 +66,8 @@ export interface VideoModel {
   id: string
   name: string
   capabilities: {
+    upload_notice?: string
+    note?: string
     modes: string[]
     durations: number[]
     resolutions: string[]

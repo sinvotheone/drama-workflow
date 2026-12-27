@@ -40,6 +40,19 @@ const batchRows = computed(() => (props.batch ?? []).map(block => ({
   block, ids: idsFor(block), seconds: useBlockTime.value ? secondsFor(block) : duration.value,
 })))
 const invalidTimes = computed(() => batchRows.value.filter(row => !row.seconds || !caps.value?.durations.includes(row.seconds)))
+const imageLimit = computed(() => Math.min(caps.value?.max_images ?? 0, caps.value?.max_total_references ?? 128))
+const limitError = computed(() => {
+  const c = caps.value
+  if (!c) return ''
+  const rows = props.batch ? batchRows.value.map(({ block, ids }) => ({
+    title: block.title, count: ids.length, text: mappingFor(block, ids) + '\n\n' + block.content.trim(),
+  })) : [{ title: props.block.title, count: chosen.value.length, text: mappingDraft.value.trim() + '\n\n' + prompt.value.trim() }]
+  for (const row of rows) {
+    if (row.count > imageLimit.value) return row.title + ' 参考图超过 ' + imageLimit.value + ' 张'
+    if (c.prompt_max_chars && Array.from(row.text).length > c.prompt_max_chars) return row.title + ' 提示词含编号超过 ' + c.prompt_max_chars + ' 字'
+  }
+  return ''
+})
 const mappingFor = (block: StoryBlock, ids: number[]) => ids.map((id, i) => {
   const asset = props.assets.get(id)!
   const refs = block.refs.filter(r => r.ids.includes(id))
@@ -74,7 +87,8 @@ async function open() {
   useBlockTime.value = true
   if (!props.batch) await refresh()
   try {
-    channels.value = (await modelChannelsApi.list()).filter(c => c.kind === 'video' && c.protocol_id === 'tianyue')
+    const [allChannels, protocols] = await Promise.all([modelChannelsApi.list(), modelChannelsApi.protocols()])
+    channels.value = allChannels.filter(c => c.kind === 'video' && protocols.video.some(p => p.id === c.protocol_id))
     if (!channel.value) channelId.value = channels.value[0]?.id
     if (channel.value && !active.value && (props.batch || !missing.value.length)) await readModels()
   } catch (e) { error.value = message(e) }
@@ -89,11 +103,11 @@ async function readModels() {
   models.value = []
   loading.value = true
   try {
-    if (!current.has_api_key || !current.models.length) throw Error('请在设置中填写天悦密钥并添加模型。')
-    const list = await modelChannelsApi.videoModels('tianyue', { channel_id: current.id })
-    models.value = list.filter(m => current.models.includes(m.id))
+    if (!current.protocol_id || !current.models.length) throw Error('请在设置中选择视频插件并添加模型。')
+    const list = await modelChannelsApi.videoModels(current.protocol_id, { channel_id: current.id })
+    models.value = list.filter(m => current.models.includes(m.id) && m.capabilities.modes.includes('reference') && m.capabilities.max_images > 0)
     modelId.value = models.value[0]?.id ?? ''
-    if (!modelId.value) throw Error('渠道已保存的模型不在当前天悦目录中，请重新选择。')
+    if (!modelId.value) throw Error('未找到可用的参考图模型，请检查渠道权限和已勾选的模型。')
   } catch (e) { error.value = message(e) }
   finally { loading.value = false }
 }
@@ -107,7 +121,7 @@ watch(caps, c => {
 })
 
 async function submit(task?: Task) {
-  if (active.value || busy.value) return
+  if (active.value || busy.value || (!task && limitError.value)) return
   busy.value = true
   error.value = ''
   try {
@@ -149,10 +163,10 @@ async function submit(task?: Task) {
     </div>
     <p v-if="!batch && missing.length" role="alert">请先核对或忽略以下引用：{{ missing.join('、') }}</p>
     <fieldset v-if="!active && (batch || !missing.length)" :disabled="busy || loading">
-      <p v-if="!channels.length">请先到设置中添加 Tianyue 视频渠道并勾选模型。</p>
+      <p v-if="!channels.length">请到设置中启用视频插件、添加视频渠道并勾选模型。</p>
       <template v-else>
         <div class="fields">
-          <label>天悦渠道<select v-model="channelId" @change="readModels">
+          <label>视频渠道<select v-model="channelId" @change="readModels">
             <option v-for="c in channels" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select></label>
           <label>视频模型<select v-model="modelId">
@@ -179,7 +193,7 @@ async function submit(task?: Task) {
           </div>
         </template>
         <template v-else>
-        <h3>参考图 · 已选 {{ chosen.length }} 张</h3>
+        <h3>参考图 · 已选 {{ chosen.length }} / {{ imageLimit }} 张</h3>
         <p v-if="!ready.length">至少需要一张已生成并绑定到当前分镜的图片。</p>
         <div class="images">
           <label v-for="id in all" :key="id">
@@ -194,9 +208,11 @@ async function submit(task?: Task) {
         <textarea v-model="prompt" rows="7" aria-label="本次视频提示词"></textarea>
         <p>重新勾选会按选择顺序重建编号说明。多造型可在正文中用 @图片1 等标记指定对应镜头。编辑仅影响本次请求。</p>
         </template>
-        <p>将向第三方公开图床 imageproxy.zhongzhuan.chat 上传选中的图片，再由天悦渠道计费生成。</p>
+        <p v-if="caps?.note">{{ caps.note }}</p>
+        <p v-if="caps">{{ caps.upload_notice || '参考图片将由所选插件处理并上传。' }} 提交后渠道可能计费。</p>
+        <p v-if="limitError" role="alert">{{ limitError }}</p>
         <p v-if="channel?.base_url.startsWith('http:')" role="alert">当前网关使用 HTTP，密钥和提示词将明文传输。</p>
-        <button class="primary" :disabled="busy || loading || !caps || (batch ? !!invalidTimes.length : !chosen.length || !prompt.trim())" @click="submit()">
+        <button class="primary" :disabled="busy || loading || !caps || !!limitError || (batch ? !!invalidTimes.length : !chosen.length || !prompt.trim())" @click="submit()">
           {{ busy ? '提交中…' : batch ? '确认生成 ' + batch.length + ' 个视频' : '确认上传并生成视频' }}
         </button>
       </template>

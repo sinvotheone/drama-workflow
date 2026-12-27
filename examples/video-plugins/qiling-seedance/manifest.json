@@ -1,0 +1,8 @@
+{
+  "id": "qiling-seedance",
+  "name": "Qiling · 器灵",
+  "version": "1.0.0",
+  "type": "video",
+  "api_version": 1,
+  "entry": "main.py"
+}
