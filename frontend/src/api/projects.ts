@@ -36,6 +36,7 @@ export type StoredAsset = AssetPreview['assets'][number] & {
 
 export type ProjectLibrary = Omit<AssetPreview, 'assets'> & {
   title: string
+  asset_error: string | null
   assets: StoredAsset[]
 }
 
@@ -57,7 +58,7 @@ export interface ImageVersion {
 export type ReferenceAsset = Pick<StoredAsset, 'id' | 'name' | 'variant' | 'code' | 'type' | 'image_path'>
 export interface ShotRef {
   label: string
-  kind: 'character' | 'scene' | 'extra'
+  kind: 'character' | 'scene' | 'extra' | 'custom'
   shots: string[]
   candidates: number[]
   auto: number[]
@@ -69,6 +70,7 @@ export interface StoryBlock {
   title: string
   detail: string
   content: string
+  original: string | null
   shots: number
   refs: ShotRef[]
 }
@@ -81,8 +83,12 @@ export interface Storyboard {
 }
 
 export const projectsApi = {
-  bind: (id: number, position: number, ref: ShotRef, ids: number[] | null) =>
-    request(`/projects/${id}/storyboard/${position}/reference`, 'PUT', { kind: ref.kind, label: ref.label, ids }),
+  createAsset: (id: number, data: Pick<StoredAsset, 'type' | 'name' | 'variant' | 'prompt'>) =>
+    request<{ id: number; code: string }>(`/projects/${id}/assets`, 'POST', data),
+  saveBlock: (id: number, position: number, content: string | null) =>
+    request(`/projects/${id}/storyboard/${position}/prompt`, 'PUT', { content }),
+  bind: (id: number, position: number, ref: ShotRef, ids: number[] | null, label = ref.label) =>
+    request(`/projects/${id}/storyboard/${position}/reference`, 'PUT', { kind: ref.kind, label, ids, previous_label: ref.kind === 'custom' && ref.label ? ref.label : null }),
   savePrompt: (id: number, asset: number, prompt: string) =>
     request<{ prompt: string }>(`/projects/${id}/assets/${asset}/prompt`, 'PATCH', { prompt }),
   history: (id: number, asset: number) =>

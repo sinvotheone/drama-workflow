@@ -81,6 +81,13 @@ class QilingTests(unittest.TestCase):
     def calls_for(self, path):
         return [r for r in self.calls if r.url.path == path]
 
+    def test_style_counts_against_limit_before_upload(self):
+        self.client.put("/api/settings/video-styles/active", json={"id": 1}).raise_for_status()
+        response = self.client.post(VIDEOS, json=self.item)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("提示词超长", response.json()["detail"])
+        self.assertFalse(any(r.method == "POST" for r in self.calls))
+
     def test_batch(self):
         models = self.client.post(CHANNELS + "/video-models?protocol_id=qiling-seedance",
                                   json={"channel_id": self.item["channel_id"]}).raise_for_status().json()

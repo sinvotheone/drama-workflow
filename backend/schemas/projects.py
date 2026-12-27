@@ -67,6 +67,7 @@ class StoredAsset(AssetPrompt):
 
 
 class ProjectLibrary(BaseModel):
+    asset_error: str | None = None
     counts: AssetCounts
     character_count: int
     assets: list[StoredAsset]

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException
 
@@ -72,3 +74,32 @@ def update_prompt(project_id: int, asset_id: int, change: PromptUpdate, db: Data
                 raise HTTPException(409, "请等生图结束后再编辑提示词")
             raise HTTPException(404, "资产不存在")
     return dict(row)
+
+
+class AssetCreate(BaseModel):
+    type: Literal["character", "scene", "prop"]
+    name: str
+    variant: str | None = None
+    prompt: str
+
+
+@router.post("/{project_id}/assets", status_code=201)
+def create_asset(project_id: int, data: AssetCreate, db: DatabaseConnection):
+    name, variant, prompt = data.name.strip(), (data.variant or "").strip() or None, data.prompt.strip()
+    if not name or not prompt or len(name) > 120 or len(variant or "") > 120 or "\0" in name + (variant or "") + prompt:
+        raise HTTPException(422, "请填写资产名称和生图提示词，名称和造型各限 120 字")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise HTTPException(404, "项目不存在")
+        if db.execute("""SELECT 1 FROM assets WHERE project_id=? AND asset_type=?
+                         AND name=? AND variant IS ?""", (project_id, data.type, name, variant)).fetchone():
+            raise HTTPException(409, "同类资产已有相同名称和造型，请修改名称或造型")
+        position = db.execute("SELECT COALESCE(MAX(position), -1)+1 FROM assets WHERE project_id=?",
+                              (project_id,)).fetchone()[0]
+        code = f"MAN-{position+1:04d}"
+        asset_id = db.execute("""
+            INSERT INTO assets(project_id,asset_code,asset_type,name,variant,prompt,prompt_lines,position)
+            VALUES(?,?,?,?,?,?,'[]',?)
+        """, (project_id, code, data.type, name, variant, prompt, position)).lastrowid
+    return {"id": asset_id, "code": code}

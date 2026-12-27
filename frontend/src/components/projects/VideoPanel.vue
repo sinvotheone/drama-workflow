@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { videoStyles, type VideoStyle } from '../../api/videoStyles'
 import { request } from '../../api/http'
 import { modelChannelsApi, type ModelChannel, type VideoModel } from '../../api/modelChannels'
 import type { StoryBlock, ReferenceAsset } from '../../api/projects'
@@ -26,6 +27,7 @@ const active = computed(() => tasks.value.find(t => ['queued', 'uploading', 'sub
 const error = ref('')
 const busy = ref(false)
 const loading = ref(false)
+const style = ref<VideoStyle | null>(null)
 const prompt = ref('')
 const mappingDraft = ref('')
 const chosen = ref<number[]>([])
@@ -49,7 +51,7 @@ const limitError = computed(() => {
   })) : [{ title: props.block.title, count: chosen.value.length, text: mappingDraft.value.trim() + '\n\n' + prompt.value.trim() }]
   for (const row of rows) {
     if (row.count > imageLimit.value) return row.title + ' 参考图超过 ' + imageLimit.value + ' 张'
-    if (c.prompt_max_chars && Array.from(row.text).length > c.prompt_max_chars) return row.title + ' 提示词含编号超过 ' + c.prompt_max_chars + ' 字'
+    if (c.prompt_max_chars && Array.from(style.value ? style.value.prompt + '\n\n' + row.text.trim() : row.text.trim()).length > c.prompt_max_chars) return row.title + ' 完整提示词（含风格和编号）超过 ' + c.prompt_max_chars + ' 字'
   }
   return ''
 })
@@ -87,7 +89,10 @@ async function open() {
   useBlockTime.value = true
   if (!props.batch) await refresh()
   try {
-    const [allChannels, protocols] = await Promise.all([modelChannelsApi.list(), modelChannelsApi.protocols()])
+    const [allChannels, protocols, currentStyle] = await Promise.all([
+      modelChannelsApi.list(), modelChannelsApi.protocols(), videoStyles.active(),
+    ])
+    style.value = currentStyle
     channels.value = allChannels.filter(c => c.kind === 'video' && protocols.video.some(p => p.id === c.protocol_id))
     if (!channel.value) channelId.value = channels.value[0]?.id
     if (channel.value && !active.value && (props.batch || !missing.value.length)) await readModels()
@@ -181,8 +186,12 @@ async function submit(task?: Task) {
           <label>画幅<select v-model="ratio"><option v-for="r in caps.aspect_ratios" :key="r">{{ r }}</option></select></label>
           <label>分辨率<select v-model="resolution"><option v-for="r in caps.resolutions" :key="r" :value="r">{{ r === 'auto' ? '渠道默认' : r }}</option></select></label>
         </div>
+        <details v-if="style" class="style-preview">
+          <summary>视频风格 · {{ style.name }}（自动添加在最前面）</summary>
+          <p>{{ style.prompt }}</p>
+        </details>
         <template v-if="batch">
-          <p>将使用各分镜的原文和全部已绑定图片。展开可核对上传顺序和提示词。</p>
+          <p>将使用各分镜已保存的正文和全部已绑定图片。展开可核对上传顺序和提示词。</p>
           <p v-if="caps && invalidTimes.length" role="alert">以下分镜时长缺失或模型不支持，请取消原始时长并统一选择：{{ invalidTimes.map(r => r.block.title).join('、') }}</p>
           <div class="batch-list">
             <details v-for="row in batchRows" :key="row.block.position">
@@ -206,7 +215,7 @@ async function submit(task?: Task) {
         <textarea v-if="chosen.length" v-model="mappingDraft" aria-label="参考图片编号"
           :rows="Math.min(5, chosen.length)" />
         <textarea v-model="prompt" rows="7" aria-label="本次视频提示词"></textarea>
-        <p>重新勾选会按选择顺序重建编号说明。多造型可在正文中用 @图片1 等标记指定对应镜头。编辑仅影响本次请求。</p>
+        <p>重新勾选会按选择顺序重建编号说明。多造型可在正文中用 @图片1 等标记指定对应镜头。此处修改仅用于本次生成，长期保存请在分镜正文中点「编辑提示词」。</p>
         </template>
         <p v-if="caps?.note">{{ caps.note }}</p>
         <p v-if="caps">{{ caps.upload_notice || '参考图片将由所选插件处理并上传。' }} 提交后渠道可能计费。</p>
@@ -222,6 +231,9 @@ async function submit(task?: Task) {
 </template>
 
 <style scoped>
+.style-preview { margin: 14px 0; background: #f5f5ff; padding: 12px; border-radius: 9px; overflow-wrap: anywhere; }
+.style-preview summary { cursor: pointer; color: var(--blue); }
+.style-preview p { white-space: pre-wrap; line-height: 1.7; }
 dialog { width: min(780px, 94vw); max-height: 90dvh; padding: 22px; border: 0; border-radius: 16px; color: inherit; }
 dialog::backdrop { background: #10183066; }
 header { display: flex; justify-content: space-between; align-items: center; }

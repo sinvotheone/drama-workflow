@@ -87,9 +87,18 @@ def sections(text):
         yield pos, heading, content
 
 
-def parse(text, assets, choices):
+def parse(text, assets, choices, prompts=None):
+    # New manual variants must not invalidate existing automatic bindings.
+    assets = [a for a in assets if not a.get("code", "").startswith("MAN-")]
+    custom = {}
+    for (pos, kind, label), ids in choices.items():
+        if kind == "custom":
+            custom.setdefault(pos, []).append(dict(kind=kind, label=label, ids=ids, shots=[],
+                                                   auto=[], candidates=[], manual=True))
     blocks, cache = [], {}
     for pos, heading, content in sections(text):
+        original = content
+        content = (prompts or {}).get(pos, original)
         refs = []
         for (kind, label), shots in references(content).items():
             if (kind, label) not in cache:
@@ -98,6 +107,7 @@ def parse(text, assets, choices):
             manual = choices.get((pos, kind, label))
             refs.append(dict(kind=kind, label=label, shots=shots, candidates=candidates,
                              auto=auto, ids=auto if manual is None else manual, manual=manual is not None))
-        blocks.append(dict(position=pos, title=heading[1], detail=heading[2].strip(), content=content,
+        refs.extend(custom.get(pos, []))
+        blocks.append(dict(original=original if content != original else None, position=pos, title=heading[1], detail=heading[2].strip(), content=content,
                            shots=sum(bool(SHOT.match(line)) for line in content.splitlines()), refs=refs))
     return blocks

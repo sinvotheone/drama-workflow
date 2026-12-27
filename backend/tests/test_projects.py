@@ -68,6 +68,31 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("SC-01", invalid.json()["detail"])
         self.assertEqual(self.client.get("/api/projects").json(), [])
 
+    def test_video_styles(self):
+        url = "/api/settings/video-styles"
+        self.assertIsNone(self.client.get(url + "/active").json())
+        preset, = self.client.get(url).json()
+        self.assertEqual(preset["name"], "仿真人")
+        self.assertTrue(preset["prompt"].startswith("超写实环境摄影"))
+        self.assertTrue(preset["prompt"].endswith("非3D渲染。"))
+        for data in [dict(name=" ", prompt="a"), dict(name="x", prompt=" ")]:
+            self.assertEqual(self.client.post(url, json=data).status_code, 422)
+        data = dict(name="夜景", prompt="夜色")
+        self.client.post(url, json=data).raise_for_status()
+        self.assertEqual(self.client.post(url, json=data).status_code, 409)
+        for i in (1, 2):
+            rows = self.client.put(url + "/active", json={"id": i}).json()
+            self.assertEqual([r["id"] for r in rows if r["active"]], [i])
+        self.assertEqual(self.client.put(url + "/active", json={"id": 999}).status_code, 404)
+        self.client.put(url + "/2", json=dict(name="月夜", prompt="月色")).raise_for_status()
+        with TestClient(create_app(self.db)) as client:
+            self.assertEqual(client.get(url + "/active").json()["prompt"], "月色")
+            client.delete(url + "/2").raise_for_status()
+            self.assertIsNone(client.get(url + "/active").json())
+            client.put(url + "/active", json={"id": 1}).raise_for_status()
+            client.put(url + "/active", json={"id": None}).raise_for_status()
+            self.assertIsNone(client.get(url + "/active").json())
+
     def test_project_libraries_are_isolated_and_survive_reopen(self):
         url = "/api/projects"
         for title in ("旧书", "新书"):
@@ -158,7 +183,7 @@ class MigrationTests(unittest.TestCase):
                 cached = client.post("/api/projects/asset-preview", json=dict(name="a.md", content=card)).text
             with connect(path) as db:
                 db.executescript("""
-                    DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices;
+                    DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices;
                     DROP TABLE asset_images;
                     DROP TABLE assets;
                     ALTER TABLE project_documents DROP COLUMN asset_error;
@@ -202,6 +227,6 @@ class MigrationTests(unittest.TestCase):
             with connect(path) as db:
                 tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
                 self.assertEqual(tables - {"sqlite_sequence"}, {
-                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings", "assets", "asset_images", "storyboard_choices", "video_tasks", "runtime_settings", "upload_cache",
+                    "projects", "project_documents", "model_channels", "model_channel_models", "storage_settings", "assets", "asset_images", "storyboard_choices", "video_tasks", "runtime_settings", "upload_cache", "storyboard_prompts", "video_styles",
                 })
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

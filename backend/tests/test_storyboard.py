@@ -82,3 +82,51 @@ class StoryboardTests(unittest.TestCase):
         self.assertTrue(self.client.get(self.url).json()["blocks"][0]["refs"][0]["manual"])
         save(None).raise_for_status()
         self.assertFalse(self.client.get(self.url).json()["blocks"][0]["refs"][0]["manual"])
+
+    def test_prompt_override_uses_updated_references_and_restores(self):
+        url = self.url + "/0/prompt"
+        for content in (" ", "## 区块2", "正文\n## 区块3"):
+            self.assertEqual(self.client.put(url, json=dict(content=content)).status_code, 422)
+        text = "人物：小林，小叶（常态）\n【镜头1】\n新正文"
+        self.client.put(self.url + "/0/reference", json=dict(kind="character", label="小林", ids=[2])).raise_for_status()
+        self.client.put(url, json=dict(content=text)).raise_for_status()
+        with TestClient(create_app(self.db)) as client:
+            first = client.get(self.url).json()["blocks"][0]
+            self.assertEqual(first["content"], text)
+            self.assertEqual(first["shots"], 1)
+            self.assertEqual([ref["ids"] for ref in first["refs"]], [[2], [3]])
+            self.assertEqual(client.get("/api/projects/1").json()["storyboard_content"], STORY)
+            self.assertIsNone(client.get("/api/projects/2/storyboard").json()["blocks"][0]["original"])
+            client.put(self.url + "/0/reference", json=dict(kind="character", label="小叶（常态）", ids=[])).raise_for_status()
+            client.put(url, json=dict(content=None)).raise_for_status()
+            restored = client.get(self.url).json()["blocks"][0]
+            self.assertEqual(restored["content"], first["original"])
+            self.assertIsNone(restored["original"])
+
+    def test_custom_reference(self):
+        assets = "/api/projects/1/assets"
+        def add(kind, name, variant=None):
+            return self.client.post(assets, json=dict(type=kind, name=name, variant=variant, prompt="新提示词"))
+        q = add("character", "小叶", "Q版").raise_for_status().json()["id"]
+        prop = add("prop", "扇子").raise_for_status().json()["id"]
+        self.assertEqual(add("character", "小叶", "Q版").status_code, 409)
+        self.assertEqual(add("scene", " ").status_code, 422)
+        self.assertEqual(self.client.get(assets).json()["character_count"], 2)
+        url = self.url + "/0/reference"
+        data = dict(kind="custom", label="林中众人", ids=[prop, q, q])
+        for ids in ([], [6], [9999]):
+            self.assertEqual(self.client.put(url, json=dict(data, ids=ids)).status_code, 422)
+        self.client.put(url, json=data).raise_for_status()
+        self.assertEqual(self.client.put(url, json=data).status_code, 409)
+        self.client.put(url, json=dict(data, previous_label=data["label"], label="群像")).raise_for_status()
+        self.client.put(self.url + "/0/prompt", json=dict(content="人物：小叶")).raise_for_status()
+        with TestClient(create_app(self.db)) as client:
+            board = client.get(self.url).json()
+            auto, custom = board["blocks"][0]["refs"]
+            self.assertEqual(auto["ids"], [3])
+            self.assertEqual(custom["ids"], [prop, q])
+            self.assertEqual(custom["label"], "群像")
+            self.assertIn(prop, [a["id"] for a in board["assets"]])
+            self.assertFalse(any(x["kind"] == "custom" for x in board["blocks"][1]["refs"]))
+            client.put(url, json=dict(data, label="群像", ids=None)).raise_for_status()
+            self.assertEqual(len(client.get(self.url).json()["blocks"][0]["refs"]), 1)

@@ -15,6 +15,9 @@ const review = ref(false)
 const reader = ref<HTMLElement>()
 const picker = ref<HTMLDialogElement>()
 const target = shallowRef<ShotRef>()
+const editor = ref<HTMLDialogElement>()
+const promptDraft = ref('')
+const customName = ref('')
 const search = ref('')
 const selection = ref<number[]>([])
 const saving = ref(false)
@@ -28,6 +31,7 @@ const visible = computed(() => blocks.value.filter(b => (!review.value || count(
 const current = computed(() => visible.value.find(b => b.position === position.value) ?? visible.value[0])
 const assets = computed(() => new Map(board.value?.assets.map(a => [a.id, a])))
 const categories = [
+  { key: 'custom', title: '自定义参考' },
   { key: 'scene', title: '场景' }, { key: 'character', title: '人物' }, { key: 'extra', title: '群演' },
 ]
 const groups = computed(() => categories.map(c => ({
@@ -38,7 +42,7 @@ const options = computed(() => {
   if (!r) return []
   const type = r.kind === 'scene' ? 'scene' : 'character'
   const priority = (id: number) => r.ids.includes(id) ? 0 : r.candidates.includes(id) ? 1 : 2
-  return board.value?.assets.filter(a => a.type === type &&
+  return board.value?.assets.filter(a => (r.kind === 'custom' || a.type === type) &&
     [a.code, a.name, a.variant].some(v => v?.toLowerCase().includes(search.value.trim().toLowerCase())))
     .sort((a, b) => priority(a.id) - priority(b.id)) ?? []
 })
@@ -120,7 +124,35 @@ function submitted() {
   refreshProgress()
 }
 
+function editBlock() {
+  if (!current.value) return
+  promptDraft.value = current.value.content
+  saveError.value = ''
+  editor.value?.showModal()
+}
+
+async function saveBlock(reset = false) {
+  const block = current.value
+  if (!block || saving.value) return
+  if (reset && !window.confirm('恢复导入时的分镜正文？已添加的自定义参考将保留。')) return
+  saving.value = true
+  try {
+    await projectsApi.saveBlock(props.projectId, block.position, reset ? null : promptDraft.value)
+    editor.value?.close()
+    position.value = block.position
+    await load()
+    reader.value?.scrollTo(0, 0)
+  } catch (cause) {
+    saveError.value = cause instanceof Error ? cause.message : '保存失败'
+  } finally { saving.value = false }
+}
+
+function newReference() {
+  choose({ kind: 'custom', label: '', ids: [], manual: true, shots: [], auto: [], candidates: [] })
+}
+
 function choose(r: ShotRef) {
+  customName.value = r.label
   target.value = r
   selection.value = [...r.ids]
   search.value = saveError.value = ''
@@ -133,6 +165,13 @@ async function save(ids: number[] | null) {
   if (!r || !block || saving.value) return
   saving.value = true
   try {
+    if (r.kind === 'custom') {
+      if (ids === null && !window.confirm('从此分镜移除这项参考？资产库中的素材将保留。')) return
+      await projectsApi.bind(props.projectId, block.position, r, ids, ids === null ? r.label : customName.value.trim())
+      picker.value?.close()
+      await load()
+      return
+    }
     await projectsApi.bind(props.projectId, block.position, r, ids)
     r.manual = ids !== null
     r.ids = ids ?? r.auto
@@ -197,14 +236,19 @@ async function save(ids: number[] | null) {
       </aside>
       <template v-if="current">
         <article class="panel script">
-          <header><b>{{ current.title }} {{ current.detail }}</b><small>{{ current.shots }} 个子镜头</small></header>
+          <header><b>{{ current.title }} {{ current.detail }}</b>
+            <small>{{ current.original !== null ? '已编辑 · ' : '' }}{{ current.shots }} 个子镜头</small>
+            <button class="toggle" @click="editBlock">编辑提示词</button>
+          </header>
           <div :key="current.position" ref="reader" class="scroll text">
             <div v-for="(line, i) in current.content.split(/\r?\n/)" :key="i"
               :class="{ marker: line.startsWith('【镜头'), scene: line.startsWith('场景：'), cast: line.startsWith('人物：') }">{{ line }}</div>
           </div>
         </article>
         <aside class="panel refs" :key="current.position">
-          <header><b>参考素材</b><small>{{ current.refs.filter(r => r.ids.length).length }} / {{ current.refs.length }} 已匹配</small></header>
+          <header><b>参考素材</b><small>{{ current.refs.filter(r => r.ids.length).length }} / {{ current.refs.length }} 已匹配</small>
+            <button class="toggle" @click="newReference">＋ 新建参考</button>
+          </header>
           <div class="scroll">
             <p v-if="!groups.length">本区块未识别到人物或场景。</p>
             <section v-for="group in groups" :key="group.key">
@@ -227,9 +271,23 @@ async function save(ids: number[] | null) {
         </aside>
       </template>
     </div>
+    <dialog ref="editor" class="editor" aria-label="编辑分镜提示词" @cancel="saving && $event.preventDefault()">
+      <h2>{{ current?.title }} · 编辑提示词</h2>
+      <p>保存后重新识别人物、群演和场景，保留同名的手动绑定及自定义参考。单次与批量生成都会使用新正文。</p>
+      <textarea v-model="promptDraft" aria-label="分镜正文" :disabled="saving" @keydown.ctrl.enter.prevent="saveBlock()" />
+      <p v-if="saveError" role="alert">{{ saveError }}</p>
+      <div class="form-actions">
+        <button v-if="current?.original != null" class="toggle" :disabled="saving" @click="saveBlock(true)">恢复原文</button>
+        <button class="secondary-button" :disabled="saving" @click="editor?.close()">取消</button>
+        <button class="primary" :disabled="saving || !promptDraft.trim()" @click="saveBlock()">保存提示词</button>
+      </div>
+    </dialog>
     <dialog ref="picker" @cancel="saving && $event.preventDefault()" aria-label="选择参考素材">
       <template v-if="target">
-        <h2>{{ current?.title }} · {{ target.label }}</h2>
+        <h2>{{ current?.title }} · {{ target.label || '新建参考素材' }}</h2>
+        <label v-if="target.kind === 'custom'" class="custom-name">参考名称
+          <input v-model="customName" maxlength="120" placeholder="例如 围观群众、陈知年 Q 版、玉佩">
+        </label>
         <p>可多选，仅应用于当前区块。切换参考素材不会修改分镜原文。</p>
         <input v-model="search" type="search" placeholder="搜索名称、状态或编号" aria-label="搜索参考素材">
         <div class="choices">
@@ -237,17 +295,18 @@ async function save(ids: number[] | null) {
             <input type="checkbox" v-model="selection" :value="a.id">
             <PreviewImage v-if="a.image_path" :src="image(a.id)" :alt="a.name" enabled loading="lazy" />
             <small v-else class="empty">待生图</small>
-            <span>{{ a.name }} {{ a.variant }}<small>{{ a.code }}</small></span>
+            <span>{{ a.name }} {{ a.variant }}<small>{{ {character:'角色', scene:'场景', prop:'道具'}[a.type] }} · {{ a.code }}</small></span>
             <small v-if="target.candidates.includes(a.id)" class="tag">候选</small>
           </label>
           <p v-if="!options.length">没有匹配的素材</p>
         </div>
         <p v-if="saveError" role="alert">{{ saveError }}</p>
         <div class="form-actions">
-          <button class="toggle" :disabled="saving" @click="save([])">忽略</button>
-          <button v-if="target.manual" class="toggle" :disabled="saving" @click="save(null)">恢复自动匹配</button>
+          <button v-if="target.kind === 'custom' && target.label" class="toggle remove" :disabled="saving" @click="save(null)">移除参考</button>
+          <button v-if="target.kind !== 'custom'" class="toggle" :disabled="saving" @click="save([])">忽略</button>
+          <button v-if="target.manual && target.kind !== 'custom'" class="toggle" :disabled="saving" @click="save(null)">恢复自动匹配</button>
           <button class="secondary-button" :disabled="saving" @click="picker?.close()">取消</button>
-          <button class="primary" :disabled="saving || !selection.length" @click="save(selection)">保存选择 ({{ selection.length }})</button>
+          <button class="primary" :disabled="saving || !selection.length || (target.kind === 'custom' && !customName.trim())" @click="save(selection)">保存选择 ({{ selection.length }})</button>
         </div>
       </template>
     </dialog>
@@ -255,6 +314,13 @@ async function save(ids: number[] | null) {
 </template>
 
 <style scoped>
+dialog.editor { width: min(820px, 94vw); }
+.editor textarea, .custom-name input { font: inherit; width: 100%; color: inherit; padding: 12px; border: 1px solid var(--border); border-radius: 9px; }
+.editor textarea { line-height: 1.75; height: 54dvh; resize: vertical; }
+.custom-name { display: grid; gap: 8px; padding: 16px 0 0; }
+.custom-name input { height: auto; }
+.toggle.remove { color: #ae3434; margin-right: auto; }
+header .toggle { flex-shrink: 0; }
 .story { font-size: 14px; }
 .bar, header, .row, .asset { display: flex; align-items: center; gap: 10px; }
 .bar { margin: 20px 0 16px; color: var(--dim); flex-wrap: wrap; }

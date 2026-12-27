@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import VideoStyles from '../components/settings/VideoStyles.vue'
 import RuntimeSettings from '../components/settings/RuntimeSettings.vue'
 import StorageSettings from '../components/settings/StorageSettings.vue'
 import ModelSettings from '../components/settings/ModelSettings.vue'
@@ -10,6 +11,7 @@ import ModelSettings from '../components/settings/ModelSettings.vue'
       <h1>工作台设置</h1>
     </div>
     <StorageSettings />
+    <VideoStyles />
     <RuntimeSettings />
     <ModelSettings />
   </main>

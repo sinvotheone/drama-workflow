@@ -131,6 +131,32 @@ function selectVersion(asset: Asset, path: string) {
   poll()
 }
 
+const creator = ref<HTMLDialogElement>()
+const newAsset = ref({ type: 'character' as Asset['type'], name: '', variant: '', prompt: '' })
+function startCreate() {
+  newAsset.value = { type: filter.value === 'all' ? 'character' : filter.value, name: '', variant: '', prompt: '' }
+  saveError.value = ''
+  creator.value?.showModal()
+}
+
+async function createAsset() {
+  if (saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    const created = await projectsApi.createAsset(props.projectId, newAsset.value)
+    creator.value?.close()
+    search.value = ''
+    if (filter.value !== 'all') filter.value = newAsset.value.type
+    await load()
+    await nextTick()
+    document.getElementById('asset-' + created.id)?.scrollIntoView({ block: 'center' })
+    document.getElementById('asset-' + created.id)?.querySelector('button')?.focus({ preventScroll: true })
+  } catch (cause) {
+    saveError.value = cause instanceof Error ? cause.message : '新建失败'
+  } finally { saving.value = false }
+}
+
 async function show(asset: Asset) {
   editing.value = false
   selected.value = asset
@@ -149,6 +175,7 @@ async function show(asset: Asset) {
     <template v-else>
       <div class="toolbar">
         <h2>素材库 <small>{{ library.assets.length }}</small></h2>
+        <button class="generate" @click="startCreate">＋ 新建资产</button>
         <div class="filters" role="group" aria-label="素材分类">
           <button :aria-pressed="filter === 'all'" @click="filter = 'all'">全部</button>
           <button v-for="category in categories" :key="category.id" :aria-pressed="filter === category.id"
@@ -170,6 +197,7 @@ async function show(asset: Asset) {
           <button class="generate" :disabled="!targets.length" @click="generator?.open(targets)">开始生图</button>
         </div>
       </div>
+      <p v-if="library.asset_error" role="alert">资产卡解析失败，可手动新建资产。{{ library.asset_error }}</p>
       <p v-if="progressError" role="alert">{{ progressError }}</p>
       <p v-if="!groups.length" class="message" role="status">没有符合条件的素材</p>
       <section v-for="group in groups" :key="group.id" :class="group.id">
@@ -178,7 +206,7 @@ async function show(asset: Asset) {
           {{ group.label }} <small>{{ group.items.length }}</small>
         </h3>
         <div class="tiles">
-          <article v-for="item in group.items" :key="item.code" class="card">
+          <article :id="'asset-' + item.id" v-for="item in group.items" :key="item.code" class="card">
             <label class="check">
               <input v-model="checkedCodes" type="checkbox" :disabled="busy(item)" :value="item.code"
                 :aria-label="'选择 ' + item.name + ' ' + item.code">
@@ -198,6 +226,25 @@ async function show(asset: Asset) {
         </div>
       </section>
     </template>
+    <dialog ref="creator" aria-label="新建资产" @cancel="saving && $event.preventDefault()">
+      <form class="create" @submit.prevent="createAsset">
+        <h2>新建资产</h2>
+        <label>资产类型
+          <select v-model="newAsset.type">
+            <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.label }}</option>
+          </select>
+        </label>
+        <label>资产名称<input v-model.trim="newAsset.name" required maxlength="120" placeholder="例如 陈知年、围观群众" /></label>
+        <label>造型 / 状态（可选）<input v-model.trim="newAsset.variant" maxlength="120" placeholder="例如 Q 版、群像、冬装" /></label>
+        <label>生图提示词<textarea v-model="newAsset.prompt" required rows="7" placeholder="描述形象、构图、风格等"></textarea></label>
+        <span class="stats">创建后可勾选批量生图，也可在分镜中手动绑定。</span>
+        <p v-if="saveError" role="alert">{{ saveError }}</p>
+        <div class="form-actions">
+          <button class="secondary-button" type="button" :disabled="saving" @click="creator?.close()">取消</button>
+          <button class="generate" :disabled="saving || !newAsset.name.trim() || !newAsset.prompt.trim()">创建资产</button>
+        </div>
+      </form>
+    </dialog>
     <dialog ref="dialog" aria-labelledby="asset-title" :class="{ illustrated: selected?.image_path }"
       @cancel="(saving || editing || switching) && $event.preventDefault()" @close="selected = undefined">
       <template v-if="selected">
@@ -236,6 +283,9 @@ async function show(asset: Asset) {
 </template>
 
 <style scoped>
+.create, .create label { display: grid; gap: 14px; }
+.create label { gap: 7px; font-size: 14px; }
+.create input, .create textarea, .create select { padding: 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; line-height: 1.6; resize: vertical; }
 .toolbar, .filters, .batch, .actions, h2, h3, .name, .more { display: flex; align-items: center; gap: 10px; }
 .batch { justify-content: space-between; flex-wrap: wrap; }
 .actions { flex-wrap: wrap; margin-left: auto; }

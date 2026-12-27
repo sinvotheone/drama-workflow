@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 19
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -82,6 +82,26 @@ def apply_migrations(db: sqlite3.Connection) -> None:
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
                 PRIMARY KEY (provider, account_id, file_hash)
             )""")
+        if version < 18:
+            db.execute("""CREATE TABLE storyboard_prompts (
+                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL, content TEXT NOT NULL,
+                PRIMARY KEY (project_id, position)
+            )""")
+        if version < 19:
+            db.execute("""CREATE TABLE video_styles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                prompt TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1))
+            )""")
+            db.execute("CREATE UNIQUE INDEX one_active_style ON video_styles(active) WHERE active=1")
+            db.execute("INSERT INTO video_styles(name, prompt) VALUES(?, ?)", (
+                "仿真人",
+                "超写实环境摄影，物理级光影渲染。单一主光源方向，真实的光线衰减，精准的接触阴影（Contact Shadows）与环境光遮蔽（AO）。"
+                "低雾度，空气通透清澈，局部微对比度强烈（Micro-contrast），无全局泛灰。PBR真实材质质感，高光滚降自然，阴影深邃但保留纹理细节。"
+                "中饱和度，色彩分离清晰，无纯黑纯白。35mm/50mm全画幅镜头，RAW照片质感，高动态范围（非平HDR），胶片微颗粒，8K超高清，纪实摄影感，非CG，非3D渲染。",
+            ))
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.dependencies import DatabaseConnection
 from backend.api.storyboard import storyboard
+from backend.api.video_styles import active_style
 from backend.db.model_channels import get_connection_settings
 from backend.plugins import Reference, VideoRequest
 from backend.protocols.base import Connection
@@ -76,7 +77,7 @@ def progress(project_id: int, db: DatabaseConnection):
     """, (project_id,))]
 
 
-def prepare(data, block, assets, folder, batch):
+def prepare(data, block, assets, folder, batch, style):
     bound = {i for ref in block["refs"] for i in ref["ids"]}
     if batch and bound != {image.id for image in data.images}:
         raise HTTPException(409, f"{block['title']} 参考图不完整或绑定已变更，请核对")
@@ -90,7 +91,8 @@ def prepare(data, block, assets, folder, batch):
         refs.append(Reference(kind="image", path=path))
     if not data.prompt.strip():
         raise HTTPException(422, f"{block['title']} 提示词为空")
-    return VideoRequest(model=data.model, mode="reference", prompt=data.prompt, references=refs,
+    prompt = style["prompt"] + "\n\n" + data.prompt.lstrip() if style else data.prompt
+    return VideoRequest(model=data.model, mode="reference", prompt=prompt, references=refs,
                         duration=data.duration, aspect_ratio=data.aspect_ratio, resolution=data.resolution)
 
 
@@ -117,7 +119,8 @@ async def enqueue(project_id, items, concurrency, request, db):
     if issues:
         raise HTTPException(422, "请先核对参考素材：" + "；".join(issues))
     assets = {a["id"]: a for a in board["assets"]}
-    prepared = [prepare(item, board["blocks"][item.position], assets, folder, concurrency is not None)
+    style = active_style(db)
+    prepared = [prepare(item, board["blocks"][item.position], assets, folder, concurrency is not None, style)
                 for item in items]
     try:
         models = await asyncio.to_thread(plugin.get_models)
@@ -142,7 +145,7 @@ async def enqueue(project_id, items, concurrency, request, db):
                     INSERT INTO video_tasks(project_id, position, channel_id, protocol_id, base_url, model, snapshot, status)
                     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')
                 """, (project_id, item.position, item.channel_id, channel["protocol_id"], channel["base_url"],
-                      item.model, item.model_dump_json())).lastrowid
+                      item.model, item.model_copy(update={"prompt": params.prompt}).model_dump_json())).lastrowid
                 jobs.append((folder, task, item.position, plugin, params, None))
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"{board['blocks'][item.position]['title']} 已有任务在执行，本次未提交") from None

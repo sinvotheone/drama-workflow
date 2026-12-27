@@ -31,8 +31,6 @@ def get_library(db: sqlite3.Connection, project_id: int):
     """, (project_id,)).fetchone()
     if project is None:
         return None
-    if project["asset_error"]:
-        raise ValueError(project["asset_error"])
     rows = db.execute("""
         SELECT id, asset_code AS code, asset_type AS type, name, variant, prompt, prompt_lines,
                image_path, status, generation_error
@@ -40,8 +38,12 @@ def get_library(db: sqlite3.Connection, project_id: int):
     """, (project_id,))
     assets = [dict(row) | {"prompt_lines": json.loads(row["prompt_lines"])} for row in rows]
     counts = Counter(item["type"] for item in assets)
-    characters = {item["code"].partition("-V")[0] for item in assets if item["type"] == "character"}
+    characters = {item["code"].partition("-V")[0] for item in assets
+                  if item["type"] == "character" and not item["code"].startswith("MAN-")}
+    imported = {item["name"] for item in assets
+                if item["type"] == "character" and not item["code"].startswith("MAN-")}
+    manual = {item["name"] for item in assets if item["type"] == "character"} - imported
     return {
-        "title": project["title"], "assets": assets, "character_count": len(characters),
+        "title": project["title"], "assets": assets, "character_count": len(characters) + len(manual), "asset_error": project["asset_error"],
         "counts": {kind: counts[kind] for kind in ("scene", "prop", "character")},
     }

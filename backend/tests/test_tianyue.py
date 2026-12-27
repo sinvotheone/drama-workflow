@@ -67,6 +67,31 @@ class TianyueTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail(str(row))
 
+    def test_active_style_first_and_saved_snapshot(self):
+        url = "/api/settings/video-styles"
+        self.client.put(url + "/active", json={"id": 1}).raise_for_status()
+        style = self.client.get(url + "/active").json()["prompt"]
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.wait("completed")
+        expected = style + "\n\n" + self.payload["prompt"]
+        self.assertEqual(json.loads(self.calls[2].content)["prompt"], expected)
+        with connect(self.db) as db:
+            snapshot = json.loads(db.execute("SELECT snapshot FROM video_tasks").fetchone()[0])
+            self.assertEqual(snapshot["prompt"], expected)
+
+    def test_batch_style(self):
+        self.set_blocks(2)
+        url = "/api/settings/video-styles"
+        self.client.post(url, json=dict(name="清晨", prompt="柔光")).raise_for_status()
+        self.client.put(url + "/active", json={"id": 2}).raise_for_status()
+        self.batch([0, 1], 2).raise_for_status()
+        for _ in range(200):
+            if all(row["status"] == "completed" for row in self.client.get(self.url + "/progress").json()):
+                break
+            time.sleep(.03)
+        prompts = [json.loads(c.content)["prompt"] for c in self.calls if c.url.path == "/v1/videos"]
+        self.assertEqual(prompts, ["柔光\n\n" + self.payload["prompt"]] * 2)
+
     def test_upload_submit_download(self):
         self.client.post(self.url, json=self.payload).raise_for_status()
         task = self.wait("completed")
