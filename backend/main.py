@@ -7,7 +7,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import health, images, model_channels, projects, storage, storyboard, videos, runtime, video_styles
+from backend.api import voices, health, images, model_channels, projects, storage, storyboard, videos, runtime, video_styles
 from backend.plugins.registry import VideoRegistry
 from backend.services.runtime import read_settings
 from backend.services.video_tasks import Stages
@@ -60,6 +60,7 @@ def create_app(database: Path = DATABASE) -> FastAPI:
     app.include_router(storyboard.router)
     app.include_router(videos.router)
     app.include_router(images.router)
+    app.include_router(voices.router)
     app.include_router(storage.router)
     app.include_router(runtime.router)
     app.include_router(video_styles.router)

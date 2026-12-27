@@ -19,7 +19,7 @@ def storyboard(project_id: int, db: DatabaseConnection):
     if not project:
         raise HTTPException(404, "项目不存在")
     assets = [dict(row) for row in db.execute("""
-        SELECT id, asset_code AS code, asset_type AS type, name, variant, image_path
+        SELECT id, asset_code AS code, asset_type AS type, name, variant, image_path, audio_path, audio_seconds
         FROM assets WHERE project_id = ? ORDER BY position
     """, (project_id,))]
     choices = {(pos, kind, label): json.loads(ids) for pos, kind, label, ids in db.execute("""

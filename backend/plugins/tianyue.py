@@ -37,7 +37,7 @@ def parse_catalog(body):
         modes=("reference",), durations=[int(v) for v, _ in options(body["duration"])],
         aspect_ratios=[v for v, _ in options(body["ratio"])],
         resolutions=[v for v, _ in options(body.get("resolution"))] or [DEFAULT_RESOLUTION],
-        max_images=128,  # Local safety bound. The directory does not publish a reference limit.
+        max_images=128, max_audios=int(body.get("max_audios", 128)), audio_requires_image=True,  # Local safety bound. The directory does not publish a reference limit.
     )
     models = {}
     for group in groups:
@@ -72,6 +72,10 @@ class Tianyue(VideoPlugin):
         if httpx.URL(self.context.connection.base_url).query:
             raise ValueError("天悦网关地址不能含查询参数")
 
+        if (any(ref.kind == "audio" for ref in request.references)
+                and not self.context.uploaders.settings.public()["has_tos_keys"]):
+            raise ValueError("使用角色音色需要先配置 TOS")
+
     def upload_image(self, path):
         with Image.open(path) as image:
             image.thumbnail((2048, 2048))
@@ -88,13 +92,16 @@ class Tianyue(VideoPlugin):
         return UploadResult(url, data.get("fileName") or nested.get("fileName"))
 
     def prepare_references(self, request: VideoRequest) -> dict:
-        urls = []
+        urls, sounds = [], []
         for ref in request.references:
+            if ref.kind == "audio":
+                sounds.append(self.context.uploaders.upload("tos", ref.path).url)
+                continue
             if ref.kind != "image":
-                raise ValueError("仅支持图片")
+                raise ValueError("仅支持图片和音频")
             urls.append(self.context.uploaders.upload_custom(
                 "tianyue", UPLOAD + "|jpeg-2048-q93", ref.path, self.upload_image).url)
-        return {"image_urls": urls}
+        return {"image_urls": urls, **({"audio_urls": sounds} if sounds else {})}
 
     def submit(self, request: VideoRequest, media: dict) -> str:
         payload = dict(model=request.model, mode="参考图模式", prompt=request.prompt, duration=request.duration,

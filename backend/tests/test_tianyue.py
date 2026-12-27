@@ -14,6 +14,8 @@ from PIL import Image
 
 from backend.db.database import connect
 from backend.main import create_app
+from backend.tests.test_voices import add_voice
+from backend.uploaders import UploadResult
 from backend.services.video_tasks import schedule
 from backend.plugins.tianyue import CATALOG, UPLOAD, parse_catalog
 
@@ -91,6 +93,19 @@ class TianyueTests(unittest.TestCase):
             time.sleep(.03)
         prompts = [json.loads(c.content)["prompt"] for c in self.calls if c.url.path == "/v1/videos"]
         self.assertEqual(prompts, ["柔光\n\n" + self.payload["prompt"]] * 2)
+
+    def test_voice_order_and_stale_selection(self):
+        a = add_voice(self.client, "苏晚")
+        b = add_voice(self.client, "姜棠")
+        self.client.put("/api/settings/runtime", json=dict(tos_bucket="test", access_key="ak", secret_key="sk")).raise_for_status()
+        item = dict(self.payload, audios=[b, a], image_mapping="@图片1 教室", prompt="对白")
+        self.assertEqual(self.client.post(self.url, json=dict(item, audios=[dict(a, audio_path="bad")])).status_code, 409)
+        with patch("backend.uploaders.UploadManager.upload", side_effect=lambda provider, path: UploadResult("https://tos/" + path.name)):
+            self.client.post(self.url, json=item).raise_for_status()
+            self.wait("completed")
+        body = json.loads(self.calls[2].content)
+        self.assertEqual(body["audio_urls"], ["https://tos/" + Path(v["audio_path"]).name for v in (b, a)])
+        self.assertEqual(body["prompt"], "@图片1 教室\n@音频1 对应姜棠的声音\n@音频2 对应苏晚的声音\n\n对白")
 
     def test_upload_submit_download(self):
         self.client.post(self.url, json=self.payload).raise_for_status()

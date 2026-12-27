@@ -33,7 +33,7 @@ def get_library(db: sqlite3.Connection, project_id: int):
         return None
     rows = db.execute("""
         SELECT id, asset_code AS code, asset_type AS type, name, variant, prompt, prompt_lines,
-               image_path, status, generation_error
+               image_path, audio_path, audio_seconds, status, generation_error
         FROM assets WHERE project_id = ? ORDER BY position
     """, (project_id,))
     assets = [dict(row) | {"prompt_lines": json.loads(row["prompt_lines"])} for row in rows]

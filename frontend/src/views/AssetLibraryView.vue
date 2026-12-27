@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { projectsApi, type ProjectLibrary } from '../api/projects'
 
+import VoiceSample from '../components/projects/VoiceSample.vue'
 import PreviewImage from '../components/projects/PreviewImage.vue'
 import AssetGallery from '../components/projects/AssetGallery.vue'
 import GenerateDialog from '../components/projects/GenerateDialog.vue'
@@ -222,6 +223,8 @@ async function show(asset: Asset) {
               <span class="prompt">{{ item.prompt }}</span>
               <span class="more">查看详情 <span aria-hidden="true">↗</span></span>
             </button>
+            <VoiceSample v-if="item.type === 'character'" :project-id="projectId" :asset="item"
+              @change="Object.assign(item, $event)" />
           </article>
         </div>
       </section>
@@ -253,6 +256,8 @@ async function show(asset: Asset) {
         <p v-if="selected.generation_error" role="alert">{{ selected.generation_error }}</p>
         <AssetGallery v-if="selected.image_path" v-model:switching="switching" :project-id="projectId"
           :large-mode="largeMode" :asset="selected" :src="imageUrl(selected)" :busy="busy(selected)" @change="selectVersion(selected, $event)" />
+        <VoiceSample v-if="selected.type === 'character'" :project-id="projectId" :asset="selected"
+          @change="selected && Object.assign(selected, $event)" />
         <h3>生图提示词
           <button v-if="!editing" class="edit" :disabled="busy(selected)" @click="edit(selected)">编辑</button>
         </h3>
@@ -289,7 +294,7 @@ async function show(asset: Asset) {
 .toolbar, .filters, .batch, .actions, h2, h3, .name, .more { display: flex; align-items: center; gap: 10px; }
 .batch { justify-content: space-between; flex-wrap: wrap; }
 .actions { flex-wrap: wrap; margin-left: auto; }
-.card { isolation: isolate; position: relative; min-width: 0; }
+.card { display: flex; flex-direction: column; isolation: isolate; position: relative; min-width: 0; }
 .check {
   position: absolute; top: 18px; right: 18px; z-index: 1; display: grid; place-items: center;
   width: 32px; height: 32px; border-radius: 9px; background: white; cursor: pointer;
@@ -318,7 +323,7 @@ h2 small { color: var(--blue); background: #e7e6ff; }
 h3 { font-size: 17px; margin: 26px 0 14px; }
 svg { width: 20px; height: 20px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; fill: none; stroke-width: 1.6; color: var(--blue); }
 .tiles { display: grid; gap: 18px; grid-template-columns: repeat(4, minmax(0,1fr)); }
-.tile { width: 100%; height: 100%; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 12px; min-width: 0; gap: 9px; }
+.tile { width: 100%; flex: 1; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 12px; min-width: 0; gap: 9px; }
 .tile:hover { border-color: #ada9ed; box-shadow: 0 4px 16px #41488610; }
 .image-space { width: 100%; aspect-ratio: 16/8; position: relative; background: #f1f2f8; display: grid; place-items: center; border-radius: 11px; }
 .image-space :deep(img) { position: absolute; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }

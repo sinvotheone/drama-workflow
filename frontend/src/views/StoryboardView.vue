@@ -106,10 +106,10 @@ async function generateBatch() {
   for (const b of selected.value) {
     const missing = b.refs.filter(unresolved).map(r => r.label)
     const ids = new Set(b.refs.flatMap(r => r.ids))
-    const absent = [...ids].filter(id => !assets.value.get(id)?.image_path)
+    const absent = [...ids].filter(id => !assets.value.get(id)?.image_path && !assets.value.get(id)?.audio_path)
     if (missing.length) issues.value.push(b.title + ' · 待核对：' + missing.join('、'))
     if (absent.length) issues.value.push(b.title + ' · 待生图：' + absent.map(id => assets.value.get(id)?.code ?? id).join('、'))
-    if (!ids.size && !missing.length) issues.value.push(b.title + ' · 请至少绑定一张参考图')
+    if (![...ids].some(id => assets.value.get(id)?.image_path) && !missing.length && !absent.length) issues.value.push(b.title + ' · 请至少绑定一张参考图')
   }
   if (issues.value.length) warning.value?.showModal()
   else {
@@ -262,7 +262,7 @@ async function save(ids: number[] | null) {
                 <span v-for="id in r.ids" :key="id" class="asset">
                   <PreviewImage v-if="assets.get(id)?.image_path" :src="image(id)" :alt="r.label" enabled />
                   <small v-else class="empty">待生图</small>
-                  <span>{{ assets.get(id)?.name }} {{ assets.get(id)?.variant }}<small>{{ assets.get(id)?.code }}</small></span>
+                  <span>{{ assets.get(id)?.name }} {{ assets.get(id)?.variant }}<small>{{ assets.get(id)?.code }}{{ assets.get(id)?.audio_path ? ' · 已绑定音色' : '' }}</small></span>
                 </span>
                 <small v-if="unresolved(r)">{{ r.candidates.length ? r.candidates.length + ' 个候选 · ' : '' }}选择素材或忽略 →</small>
               </button>
@@ -295,7 +295,7 @@ async function save(ids: number[] | null) {
             <input type="checkbox" v-model="selection" :value="a.id">
             <PreviewImage v-if="a.image_path" :src="image(a.id)" :alt="a.name" enabled loading="lazy" />
             <small v-else class="empty">待生图</small>
-            <span>{{ a.name }} {{ a.variant }}<small>{{ {character:'角色', scene:'场景', prop:'道具'}[a.type] }} · {{ a.code }}</small></span>
+            <span>{{ a.name }} {{ a.variant }}<small>{{ {character:'角色', scene:'场景', prop:'道具'}[a.type] }} · {{ a.code }}{{ a.audio_path ? ' · 已绑定音色' : '' }}</small></span>
             <small v-if="target.candidates.includes(a.id)" class="tag">候选</small>
           </label>
           <p v-if="!options.length">没有匹配的素材</p>

@@ -70,7 +70,7 @@ async function save() {
         </div>
         <details>
           <summary>火山引擎 TOS · {{ config.has_tos_keys ? '已配置密钥' : '未配置' }}</summary>
-          <p>供使用 TOS 的插件共享。天悦使用独立图床。密钥与缓存链接保存在本机 SQLite 数据库中，请妥善保管数据库和备份。</p>
+          <p>供使用 TOS 的插件共享。天悦图片使用独立图床，天悦和器灵的角色音频使用 TOS。密钥与缓存链接保存在本机 SQLite 数据库中，请妥善保管数据库和备份。</p>
           <div class="grid">
             <label class="field">区域<input v-model.trim="config.tos_region" required></label>
             <label class="field">Endpoint<input v-model.trim="config.tos_endpoint" required></label>

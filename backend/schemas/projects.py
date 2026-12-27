@@ -62,6 +62,8 @@ class AssetPreview(BaseModel):
 class StoredAsset(AssetPrompt):
     id: int
     image_path: str | None
+    audio_path: str | None
+    audio_seconds: float | None
     status: str
     generation_error: str | None
 

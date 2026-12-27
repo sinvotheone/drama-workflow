@@ -30,6 +30,8 @@ export interface AssetPreview {
 export type StoredAsset = AssetPreview['assets'][number] & {
   id: number
   image_path: string | null
+  audio_path: string | null
+  audio_seconds: number | null
   status: 'pending' | 'queued' | 'generating' | 'completed' | 'failed'
   generation_error: string | null
 }
@@ -55,7 +57,7 @@ export interface ImageVersion {
   image_path: string
 }
 
-export type ReferenceAsset = Pick<StoredAsset, 'id' | 'name' | 'variant' | 'code' | 'type' | 'image_path'>
+export type ReferenceAsset = Pick<StoredAsset, 'id' | 'name' | 'variant' | 'code' | 'type' | 'image_path' | 'audio_path' | 'audio_seconds'>
 export interface ShotRef {
   label: string
   kind: 'character' | 'scene' | 'extra' | 'custom'

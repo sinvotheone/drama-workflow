@@ -9,7 +9,7 @@ const props = defineProps<{ projectId: number; block: StoryBlock; assets: Map<nu
   batch?: StoryBlock[] }>()
 const emit = defineEmits<{ submitted: [] }>()
 const url = `/projects/${props.projectId}/videos`
-const states = { queued: '排队中', uploading: '上传参考图', submitting: '提交中', running: '生成中', downloading: '下载中',
+const states = { queued: '排队中', uploading: '上传参考素材', submitting: '提交中', running: '生成中', downloading: '下载中',
   failed: '失败', completed: '已完成', paused: '已暂停' }
 type Task = {id: number; model: string; remote_id: string | null; status: keyof typeof states; error: string | null}
 const dialog = ref<HTMLDialogElement>()
@@ -38,20 +38,36 @@ const image = (id: number) => `/api/projects/${props.projectId}/assets/${id}/ima
 const idsFor = (block: StoryBlock) => [...new Set(block.refs.flatMap(r => r.ids))]
 const secondsFor = (block: StoryBlock) => Number(block.detail.match(/(\d+)\s*秒/)?.[1])
 const useBlockTime = ref(true)
+const muted = ref(new Set<string>())
+const voiceKey = (block: StoryBlock, id: number) => block.position + '-' + id
+const availableVoices = (block: StoryBlock) => idsFor(block).filter(id => props.assets.get(id)?.audio_path)
+const voiceIds = (block: StoryBlock) => caps.value?.max_audios
+  ? availableVoices(block).filter(id => !muted.value.has(voiceKey(block, id))) : []
+const audioMapping = (block: StoryBlock) => voiceIds(block)
+  .map((id, index) => '@音频' + (index + 1) + ' 对应' + props.assets.get(id)!.name + '的声音').join('\n')
+const audioFiles = (block: StoryBlock) => voiceIds(block).map(id => ({ id, audio_path: props.assets.get(id)!.audio_path }))
+const hasVoices = computed(() => (props.batch ?? [props.block]).some(b => availableVoices(b).length))
 const batchRows = computed(() => (props.batch ?? []).map(block => ({
-  block, ids: idsFor(block), seconds: useBlockTime.value ? secondsFor(block) : duration.value,
+  block, ids: idsFor(block).filter(id => props.assets.get(id)?.image_path),
+  seconds: useBlockTime.value ? secondsFor(block) : duration.value,
 })))
 const invalidTimes = computed(() => batchRows.value.filter(row => !row.seconds || !caps.value?.durations.includes(row.seconds)))
 const imageLimit = computed(() => Math.min(caps.value?.max_images ?? 0, caps.value?.max_total_references ?? 128))
 const limitError = computed(() => {
   const c = caps.value
   if (!c) return ''
-  const rows = props.batch ? batchRows.value.map(({ block, ids }) => ({
-    title: block.title, count: ids.length, text: mappingFor(block, ids) + '\n\n' + block.content.trim(),
-  })) : [{ title: props.block.title, count: chosen.value.length, text: mappingDraft.value.trim() + '\n\n' + prompt.value.trim() }]
-  for (const row of rows) {
-    if (row.count > imageLimit.value) return row.title + ' 参考图超过 ' + imageLimit.value + ' 张'
-    if (c.prompt_max_chars && Array.from(style.value ? style.value.prompt + '\n\n' + row.text.trim() : row.text.trim()).length > c.prompt_max_chars) return row.title + ' 完整提示词（含风格和编号）超过 ' + c.prompt_max_chars + ' 字'
+  const rows = props.batch ? batchRows.value : [{ block: props.block, ids: chosen.value }]
+  for (const { block, ids } of rows) {
+    const voices = voiceIds(block)
+    const seconds = voices.reduce((sum, id) => sum + (props.assets.get(id)?.audio_seconds ?? 0), 0)
+    if (ids.length > imageLimit.value) return block.title + ' 参考图超过 ' + imageLimit.value + ' 张'
+    if (voices.length > c.max_audios) return block.title + ' 参考音频超过 ' + c.max_audios + ' 段，请取消部分音色'
+    if (c.max_total_references && ids.length + voices.length > c.max_total_references) return block.title + ' 图片和音频合计超过 ' + c.max_total_references + ' 项'
+    if (c.max_audio_seconds && seconds > c.max_audio_seconds) return block.title + ' 音频总时长超过 ' + c.max_audio_seconds + ' 秒'
+    if (props.batch && idsFor(block).some(id => !ids.includes(id) && !voices.includes(id))) return block.title + ' 有未提供图片或音频的参考项，请检查选择'
+    const mappingText = [props.batch ? mappingFor(block, ids) : mappingDraft.value.trim(), audioMapping(block)].filter(Boolean).join('\n')
+    const text = [style.value?.prompt, mappingText, (props.batch ? block.content : prompt.value).trim()].filter(Boolean).join('\n\n')
+    if (c.prompt_max_chars && Array.from(text).length > c.prompt_max_chars) return block.title + ' 完整提示词（含风格和编号）超过 ' + c.prompt_max_chars + ' 字'
   }
   return ''
 })
@@ -84,6 +100,7 @@ async function open() {
   dialog.value?.showModal()
   models.value = []
   prompt.value = props.block.content
+  muted.value.clear()
   chosen.value = [...ready.value]
   mappingDraft.value = mapping.value
   useBlockTime.value = true
@@ -134,7 +151,7 @@ async function submit(task?: Task) {
       const items = batchRows.value.map(({ block, ids, seconds }) => ({
         channel_id: channelId.value, model: modelId.value, position: block.position,
         aspect_ratio: ratio.value, resolution: resolution.value, duration: seconds,
-        prompt: mappingFor(block, ids) + '\n\n' + block.content.trim(),
+        prompt: block.content.trim(), image_mapping: mappingFor(block, ids), audios: audioFiles(block),
         images: ids.map(id => ({ id, image_path: props.assets.get(id)?.image_path })),
       }))
       await request(url + '/batch', 'POST', { items })
@@ -146,7 +163,7 @@ async function submit(task?: Task) {
     else await request(url, 'POST', {
       channel_id: channelId.value, model: modelId.value, position: props.block.position,
       aspect_ratio: ratio.value, resolution: resolution.value, duration: duration.value,
-      prompt: mappingDraft.value.trim() + '\n\n' + prompt.value.trim(),
+      prompt: prompt.value.trim(), image_mapping: mappingDraft.value.trim(), audios: audioFiles(props.block),
       images: chosen.value.map(id => ({ id, image_path: props.assets.get(id)?.image_path })),
     })
     emit('submitted')
@@ -190,13 +207,32 @@ async function submit(task?: Task) {
           <summary>视频风格 · {{ style.name }}（自动添加在最前面）</summary>
           <p>{{ style.prompt }}</p>
         </details>
+        <div v-if="hasVoices && caps" class="voices">
+          <h3>角色音色</h3>
+          <p v-if="!caps.max_audios" role="status">当前模型不支持音频参考，将只发送图片，不附加音色说明。</p>
+          <template v-else>
+            <p>勾选的音频会随视频请求上传。天悦和器灵使用 TOS。取消勾选不影响资产绑定。</p>
+            <template v-for="b in batch ?? [block]" :key="b.position">
+              <div v-if="availableVoices(b).length">
+                <strong v-if="batch">{{ b.title }}</strong>
+                <label v-for="id in availableVoices(b)" :key="id">
+                  <input type="checkbox" :checked="!muted.has(voiceKey(b, id))"
+                    @change="muted.has(voiceKey(b, id)) ? muted.delete(voiceKey(b, id)) : muted.add(voiceKey(b, id))">
+                  {{ assets.get(id)?.name }} {{ assets.get(id)?.variant }} · {{ assets.get(id)?.audio_seconds?.toFixed(1) }} 秒
+                </label>
+                <p v-if="!batch && audioMapping(b)">{{ audioMapping(b) }}</p>
+              </div>
+            </template>
+          </template>
+        </div>
         <template v-if="batch">
           <p>将使用各分镜已保存的正文和全部已绑定图片。展开可核对上传顺序和提示词。</p>
           <p v-if="caps && invalidTimes.length" role="alert">以下分镜时长缺失或模型不支持，请取消原始时长并统一选择：{{ invalidTimes.map(r => r.block.title).join('、') }}</p>
           <div class="batch-list">
             <details v-for="row in batchRows" :key="row.block.position">
-              <summary>{{ row.block.title }} · {{ row.seconds || '未知' }} 秒 · {{ row.ids.length }} 张图</summary>
+              <summary>{{ row.block.title }} · {{ row.seconds || '未知' }} 秒 · {{ row.ids.length }} 张图 · {{ voiceIds(row.block).length }} 段音频</summary>
               <p>{{ mappingFor(row.block, row.ids) }}</p>
+              <p v-if="audioMapping(row.block)">{{ audioMapping(row.block) }}</p>
               <p>{{ row.block.content }}</p>
             </details>
           </div>
@@ -231,6 +267,12 @@ async function submit(task?: Task) {
 </template>
 
 <style scoped>
+.voices { background: #f6f7fc; border-radius: 10px; padding: 12px 14px; max-height: 28dvh; overflow: auto; }
+.voices h3 { margin: 0; }
+.voices label { display: inline-flex; align-items: center; gap: 5px; margin: 6px 12px 6px 0; cursor: pointer; }
+.voices strong { margin-right: 12px; }
+.voices p { margin: 6px 0; font-size: 13px; }
+.voices input { accent-color: var(--blue); }
 .style-preview { margin: 14px 0; background: #f5f5ff; padding: 12px; border-radius: 9px; overflow-wrap: anywhere; }
 .style-preview summary { cursor: pointer; color: var(--blue); }
 .style-preview p { white-space: pre-wrap; line-height: 1.7; }

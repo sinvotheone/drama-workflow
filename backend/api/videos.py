@@ -22,6 +22,11 @@ class SelectedImage(BaseModel):
     image_path: str
 
 
+class SelectedAudio(BaseModel):
+    id: int
+    audio_path: str
+
+
 class Generation(BaseModel):
     position: int = Field(ge=0)
     channel_id: int
@@ -30,6 +35,8 @@ class Generation(BaseModel):
     aspect_ratio: str = Field(pattern=r"\S")
     resolution: str = Field(pattern=r"\S")
     prompt: str = Field(min_length=1)
+    image_mapping: str = ""
+    audios: list[SelectedAudio] = Field(default_factory=list, max_length=128)
     images: list[SelectedImage] = Field(min_length=1, max_length=128)
 
 
@@ -79,7 +86,12 @@ def progress(project_id: int, db: DatabaseConnection):
 
 def prepare(data, block, assets, folder, batch, style):
     bound = {i for ref in block["refs"] for i in ref["ids"]}
-    if batch and bound != {image.id for image in data.images}:
+    image_ids = {image.id for image in data.images}
+    voice_ids = {audio.id for audio in data.audios}
+    if len(voice_ids) != len(data.audios):
+        raise HTTPException(422, "同一角色的音频不可重复提交")
+    voice_only = {i for i in voice_ids if i in assets and not assets[i]["image_path"]}
+    if batch and bound != image_ids | voice_only:
         raise HTTPException(409, f"{block['title']} 参考图不完整或绑定已变更，请核对")
     refs = []
     for image in data.images:
@@ -89,9 +101,21 @@ def prepare(data, block, assets, folder, batch, style):
         if path.parent != (folder / "images").resolve() or not path.is_file():
             raise HTTPException(422, f"{block['title']} 参考图文件不存在")
         refs.append(Reference(kind="image", path=path))
+    lines = []
+    for number, audio in enumerate(data.audios, 1):
+        asset = assets.get(audio.id)
+        if (not asset or audio.id not in bound or asset["type"] != "character"
+                or not audio.audio_path or asset["audio_path"] != audio.audio_path):
+            raise HTTPException(409, f"{block['title']} 角色音色已变化，请刷新分镜后重新确认")
+        path = (folder / audio.audio_path).resolve()
+        if path.parent != (folder / "audio").resolve() or not path.is_file():
+            raise HTTPException(422, f"{block['title']} 角色音频不存在")
+        refs.append(Reference(kind="audio", path=path, seconds=asset["audio_seconds"]))
+        lines.append(f"@音频{number} 对应{asset['name']}的声音")
     if not data.prompt.strip():
         raise HTTPException(422, f"{block['title']} 提示词为空")
-    prompt = style["prompt"] + "\n\n" + data.prompt.lstrip() if style else data.prompt
+    mapping = "\n".join(filter(None, [data.image_mapping.strip(), *lines]))
+    prompt = "\n\n".join(filter(None, [style["prompt"] if style else "", mapping, data.prompt.strip()]))
     return VideoRequest(model=data.model, mode="reference", prompt=prompt, references=refs,
                         duration=data.duration, aspect_ratio=data.aspect_ratio, resolution=data.resolution)
 
@@ -140,7 +164,13 @@ async def enqueue(project_id, items, concurrency, request, db):
     jobs = []
     try:
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            # The catalog request may take time. Pin the validated files before enqueuing.
             for item, params in zip(items, prepared):
+                for voice in item.audios:
+                    if not db.execute("SELECT 1 FROM assets WHERE project_id=? AND id=? AND audio_path=?",
+                                      (project_id, voice.id, voice.audio_path)).fetchone():
+                        raise HTTPException(409, "角色音色已变化，请刷新分镜后重新确认")
                 task = db.execute("""
                     INSERT INTO video_tasks(project_id, position, channel_id, protocol_id, base_url, model, snapshot, status)
                     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')

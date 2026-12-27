@@ -12,6 +12,7 @@ from PIL import Image
 
 from backend.db.database import connect
 from backend.main import create_app
+from backend.tests.test_voices import add_voice
 from backend.uploaders import UploadResult
 
 PLUGIN = Path(__file__).resolve().parents[2] / "examples/video-plugins/qiling-seedance"
@@ -87,6 +88,19 @@ class QilingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertIn("提示词超长", response.json()["detail"])
         self.assertFalse(any(r.method == "POST" for r in self.calls))
+
+    def test_audio_batch_and_limits(self):
+        voice = add_voice(self.client, "苏晚", (0, 1))
+        items = [dict(self.item, position=i, audios=[voice], prompt="正文") for i in (0, 1)]
+        self.assertEqual(self.client.post(VIDEOS + "/batch", json={"items": items}).status_code, 422)
+        self.client.put("/api/settings/runtime", json=dict(tos_bucket="test", access_key="ak", secret_key="sk")).raise_for_status()
+        with patch.dict(CAP, max_audios=1), patch.object(self.app.state.uploaders, "upload", return_value=UploadResult("https://tos/a")):
+            self.client.post(VIDEOS + "/batch", json={"items": items}).raise_for_status()
+            self.wait("completed", 2)
+        for request in self.calls_for("/v1/videos"):
+            body = json.loads(request.content)
+            self.assertEqual(body["audios"], ["https://tos/a"])
+            self.assertEqual(body["prompt"], "@音频1 对应苏晚的声音\n\n正文")
 
     def test_batch(self):
         models = self.client.post(CHANNELS + "/video-models?protocol_id=qiling-seedance",

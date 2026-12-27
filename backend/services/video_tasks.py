@@ -23,7 +23,7 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
     def call(operation, *args):
         return asyncio.get_running_loop().run_in_executor(pool, operation, *args)
 
-    phase = "上传参考图"
+    phase = "上传参考素材"
     temporary = folder / "videos" / f".{task}.part"
     try:
         if request is not None:

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -102,6 +102,9 @@ def apply_migrations(db: sqlite3.Connection) -> None:
                 "低雾度，空气通透清澈，局部微对比度强烈（Micro-contrast），无全局泛灰。PBR真实材质质感，高光滚降自然，阴影深邃但保留纹理细节。"
                 "中饱和度，色彩分离清晰，无纯黑纯白。35mm/50mm全画幅镜头，RAW照片质感，高动态范围（非平HDR），胶片微颗粒，8K超高清，纪实摄影感，非CG，非3D渲染。",
             ))
+        if version < 20:
+            db.execute("ALTER TABLE assets ADD COLUMN audio_path TEXT")
+            db.execute("ALTER TABLE assets ADD COLUMN audio_seconds REAL")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
