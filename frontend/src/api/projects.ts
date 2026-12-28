@@ -104,6 +104,9 @@ export const projectsApi = {
     request<Storyboard>('/projects/' + id + '/storyboard'),
   library: (id: number) => request<ProjectLibrary>('/projects/' + id + '/assets'),
   previewAssets: (asset: ProjectDocument) => request<AssetPreview>('/projects/asset-preview', 'POST', asset),
+  rename: (id: number, title: string) =>
+    request<ProjectSummary>('/projects/' + id, 'PATCH', { title }),
+  remove: (id: number) => request<void>('/projects/' + id, 'DELETE'),
   list: () => request<ProjectSummary[]>('/projects'),
   create: (title: string, asset: ProjectDocument, storyboard: ProjectDocument) =>
     request<ProjectSummary>('/projects', 'POST', { title, asset, storyboard }),

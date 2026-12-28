@@ -179,6 +179,8 @@ async def enqueue(project_id, items, concurrency, request, db, retry=None):
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+                raise HTTPException(404, "项目不存在")
             if retry:
                 latest = db.execute("SELECT MAX(id) FROM video_tasks WHERE project_id=? AND position=?",
                                     (project_id, data.position)).fetchone()[0]

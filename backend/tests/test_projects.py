@@ -15,6 +15,36 @@ class ProjectTests(unittest.TestCase):
         self.db = Path(directory) / "studio.sqlite3"
         self.client = self.enterContext(TestClient(create_app(self.db)))
 
+    def test_rename_and_delete_preserve_local_files(self):
+        card = dict(name="a.md", content="## 道具\n### PR-01 书\n- 道具生成提示词：书")
+        payload = dict(title="项目", asset=card, storyboard=dict(name="b.md", content="## 区块1\n开场"))
+        project = self.client.post("/api/projects", json=payload).raise_for_status().json()
+        other = self.client.post("/api/projects", json=payload).raise_for_status().json()
+        url = f"/api/projects/{project['id']}"
+        self.assertEqual(self.client.patch(url, json={"title": " "}).status_code, 422)
+        renamed = self.client.patch(url, json={"title": "  新项目  "}).raise_for_status().json()
+        self.assertEqual(renamed["title"], "新项目")
+        self.assertEqual(renamed["storage_path"], project["storage_path"])
+        self.assertEqual(self.client.get(url + "/storyboard").json()["title"], "新项目")
+        with connect(self.db) as db, db:
+            db.execute("UPDATE assets SET status='queued' WHERE project_id=?", (project["id"],))
+        self.assertEqual(self.client.delete(url).status_code, 409)
+        with connect(self.db) as db, db:
+            db.execute("UPDATE assets SET status='pending' WHERE project_id=?", (project["id"],))
+            db.execute("""INSERT INTO video_tasks(project_id,position,channel_id,protocol_id,base_url,model,snapshot,status)
+                          VALUES(?,0,1,'test','https://example.org','test','{}','running')""", (project["id"],))
+        self.assertEqual(self.client.delete(url).status_code, 409)
+        with connect(self.db) as db, db:
+            db.execute("UPDATE video_tasks SET status='completed' WHERE project_id=?", (project["id"],))
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.patch(url, json={"title": "项目"}).status_code, 404)
+        self.assertEqual(self.client.get("/api/projects").json(), [other])
+        with connect(self.db) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM assets WHERE project_id=?", (project["id"],)).fetchone())
+            self.assertFalse(db.execute("SELECT 1 FROM video_tasks WHERE project_id=?", (project["id"],)).fetchone())
+        self.assertTrue((Path(project["storage_path"]) / "documents/assets.md").is_file())
+
     def test_document_project_keeps_both_originals_and_lists_only_metadata(self):
         card = dict(name="资产卡.md", content="## 场景\r\n### SC-01 教室\r\n")
         shots = dict(name="分镜提示词.md", content="## 区块1\n【镜头1】\n")

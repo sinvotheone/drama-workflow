@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 
 from backend.api.dependencies import DatabaseConnection
 from backend.db import assets, projects
-from backend.schemas.projects import AssetPreview, ProjectDetail, ProjectDocument, ProjectInput, ProjectLibrary, ProjectSummary
+from backend.schemas.projects import AssetPreview, ProjectDetail, ProjectDocument, ProjectInput, ProjectLibrary, ProjectSummary, Title
 from backend.services.asset_extraction import extract
 
 router = APIRouter(prefix="/api/projects")
@@ -40,6 +40,37 @@ def read_project(project_id: int, db: DatabaseConnection):
     if project is None:
         raise HTTPException(404, "项目不存在")
     return project
+
+
+class ProjectUpdate(BaseModel):
+    title: Title
+
+
+@router.patch("/{project_id}", response_model=ProjectSummary)
+def rename_project(project_id: int, change: ProjectUpdate, db: DatabaseConnection):
+    if "\0" in change.title:
+        raise HTTPException(422, "项目名称无效")
+    with db:
+        if not db.execute("UPDATE projects SET title=? WHERE id=?", (change.title, project_id)).rowcount:
+            raise HTTPException(404, "项目不存在")
+        return projects.get_project(db, project_id)
+
+
+@router.delete("/{project_id}", status_code=204)
+def delete_project(project_id: int, db: DatabaseConnection):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise HTTPException(404, "项目不存在")
+        active = db.execute("""
+            SELECT 1 FROM assets WHERE project_id=? AND status IN ('queued','generating')
+            UNION ALL SELECT 1 FROM video_tasks WHERE project_id=? AND status IN
+              ('queued','uploading','submitting','running','downloading')
+            LIMIT 1
+        """, (project_id, project_id)).fetchone()
+        if active:
+            raise HTTPException(409, "项目还有排队或执行中的任务，请先在任务中心处理")
+        db.execute("DELETE FROM projects WHERE id=?", (project_id,))
 
 
 @router.get("/{project_id}/assets", response_model=ProjectLibrary)
