@@ -7,6 +7,7 @@ from backend.services.asset_extraction import extract
 
 
 def import_assets(db: sqlite3.Connection, project_id: int, source: str, cached: str | None = None):
+    """解析md 批量导入asset"""
     # Caller owns the transaction for the project and all its documents.
     if cached is not None:
         preview = AssetPreview.model_validate_json(cached)
@@ -26,6 +27,7 @@ def import_assets(db: sqlite3.Connection, project_id: int, source: str, cached: 
 
 
 def get_library(db: sqlite3.Connection, project_id: int):
+    """联查当前项目的资产以及数量统计"""
     project = db.execute("""
         SELECT title, asset_error FROM projects JOIN project_documents ON project_id = id WHERE id = ?
     """, (project_id,)).fetchone()

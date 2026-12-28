@@ -6,10 +6,12 @@ from uuid import uuid4
 
 
 def data_dir(db: sqlite3.Connection) -> Path:
+    """返回数据库文件目录"""
     return Path(db.execute("PRAGMA database_list").fetchone()["file"]).parent
 
 
 def projects_dir(db: sqlite3.Connection) -> Path:
+    """返回项目存储主目录"""
     row = db.execute("SELECT projects_dir FROM storage_settings WHERE id = 1").fetchone()
     return Path(row[0]) if row else data_dir(db) / "projects"
 
@@ -87,6 +89,7 @@ def project_folder(db: sqlite3.Connection, project_id: int, asset: str, storyboa
 
 
 def initialize_storage(db: sqlite3.Connection):
+    """初始化存储 新建目录 md等"""
     base = data_dir(db)
     for name in ("projects", "logs"):
         (base / name).mkdir(exist_ok=True)

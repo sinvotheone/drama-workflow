@@ -1,13 +1,13 @@
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import av
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend.db.database import connect
 from backend.main import create_app
@@ -81,8 +81,6 @@ class JianyingTests(unittest.TestCase):
             ])
 
 
-@unittest.skipUnless(os.environ.get("DRAMA_TEST_JIANYING") and shutil.which("ffmpeg"),
-                     "requires local Jianying tools and ffmpeg")
 class RealDraftTest(unittest.TestCase):
     def test_generates_two_independent_drafts_with_local_media(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -90,11 +88,17 @@ class RealDraftTest(unittest.TestCase):
         directory.mkdir()
         clips = [root / "开场.mp4", root / "尾声.mp4"]
         for source, color in zip(clips, ("blue", "red")):
-            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=96x160:d=1",
-                            "-f", "lavfi", "-i", "sine=frequency=400:duration=1",
-                            "-c:v", "libx264", "-c:a", "aac", "-shortest", str(source)], check=True)
-        first = create_draft(directory, "测试电视剧", clips)
-        second = create_draft(directory, "测试电视剧", clips)
+            with av.open(str(source), "w") as video:
+                stream = video.add_stream("mpeg4", rate=2)
+                stream.width, stream.height = 96, 160
+                stream.pix_fmt = "yuv420p"
+                frame = av.VideoFrame.from_image(Image.new("RGB", (96, 160), color))
+                for _ in range(2):
+                    video.mux(stream.encode(frame))
+                video.mux(stream.encode())
+        with patch.dict(os.environ, {"PATH": "", "JY_SKILL_ROOT": str(root / "missing-skill")}):
+            first = create_draft(directory, "测试电视剧", clips)
+            second = create_draft(directory, "测试电视剧", clips)
         self.assertNotEqual(first, second)
         for path in (first, second):
             content = next(path / name for name in ("draft_info.json", "draft_content.json")

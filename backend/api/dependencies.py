@@ -8,6 +8,7 @@ from backend.db.database import connect
 
 
 def get_database(request: Request) -> Iterator[sqlite3.Connection]:
+    # database为自定义名 在main.py新建app时挂载
     with connect(request.app.state.database) as db:
         yield db
 

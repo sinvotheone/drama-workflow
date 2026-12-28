@@ -31,6 +31,7 @@ class RuntimeSettings(BaseModel):
 
 
 def read_settings(db: sqlite3.Connection) -> RuntimeSettings:
+    """读运行配置 并发 tos等"""
     row = db.execute("SELECT config, access_key, secret_key FROM runtime_settings WHERE id=1").fetchone()
     if not row:
         return RuntimeSettings()

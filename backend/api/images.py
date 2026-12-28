@@ -30,6 +30,7 @@ def generate(project_id: int, options: GenerationInput, db: DatabaseConnection,
 
 
 def enqueue_images(project_id, options, db, request, tasks, retry=None):
+    # 批量要生图的ids
     ids = list(dict.fromkeys(options.asset_ids))
     if options.aspect_ratio not in SIZES:
         raise HTTPException(422, "不支持该图片比例")

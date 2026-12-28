@@ -56,6 +56,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app(database: Path = DATABASE) -> FastAPI:
+    """生命周期 指定数据库路径 注册路由"""
     app = FastAPI(title="Drama Studio", lifespan=lifespan)
     app.state.database = database
     app.include_router(tasks.router)
