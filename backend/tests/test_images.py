@@ -78,7 +78,8 @@ class ImageTests(unittest.TestCase):
             httpx.Response(200, content=self.png),
         ]
         with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("8.8.8.8", 443))]):
-            self.assertEqual(self.generate(asset_ids=[1, 2]).status_code, 202)
+            # The sequential response mock requires requests in storyboard-independent asset order.
+            self.assertEqual(self.generate(asset_ids=[1, 2], concurrency=1).status_code, 202)
         progress = self.client.get(self.url + "/progress").json()
         self.assertEqual({r["id"]: r["status"] for r in progress}, {1: "failed", 2: "completed"})
         download = self.send.call_args.args[0]
@@ -131,7 +132,7 @@ class ImageTests(unittest.TestCase):
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
-            db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE image_tasks; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
+            db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE jianying_settings; DROP TABLE image_tasks; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
         with TestClient(create_app(self.database)) as reopened:
             self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
             self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])

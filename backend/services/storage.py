@@ -14,17 +14,36 @@ def projects_dir(db: sqlite3.Connection) -> Path:
     return Path(row[0]) if row else data_dir(db) / "projects"
 
 
+def jianying_drafts_dir(db: sqlite3.Connection) -> str | None:
+    row = db.execute("SELECT drafts_dir FROM jianying_settings WHERE id = 1").fetchone()
+    return row[0] if row else None
+
+
+def writable_directory(value: str) -> Path:
+    path = Path(value.strip())
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError("请选择已存在的文件夹，或填写完整路径")
+    path = path.resolve(strict=True)
+    with NamedTemporaryFile(dir=path):
+        pass
+    return path
+
+
+def set_jianying_drafts_dir(db: sqlite3.Connection, value: str | None):
+    with db:
+        if value is None:
+            db.execute("DELETE FROM jianying_settings")
+        else:
+            path = writable_directory(value)
+            db.execute("INSERT OR REPLACE INTO jianying_settings (id, drafts_dir) VALUES (1, ?)", (str(path),))
+
+
 def set_projects_dir(db: sqlite3.Connection, value: str | None):
     with db:
         if value is None:
             db.execute("DELETE FROM storage_settings")
             return
-        path = Path(value.strip())
-        if not path.is_absolute() or not path.is_dir():
-            raise ValueError("请选择已存在的文件夹，或填写完整路径")
-        path = path.resolve(strict=True)
-        with NamedTemporaryFile(dir=path):
-            pass
+        path = writable_directory(value)
         db.execute("INSERT OR REPLACE INTO storage_settings (id, projects_dir) VALUES (1, ?)", (str(path),))
 
 

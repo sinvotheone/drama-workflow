@@ -3,6 +3,7 @@ import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef } from 
 import { request } from '../api/http'
 import { projectsApi, type Storyboard, type StoryBlock, type ShotRef } from '../api/projects'
 import VideoPreview, { type VideoSummary } from '../components/projects/VideoPreview.vue'
+import JianyingExport from '../components/projects/JianyingExport.vue'
 import VideoPanel from '../components/projects/VideoPanel.vue'
 import PreviewImage from '../components/projects/PreviewImage.vue'
 
@@ -196,6 +197,7 @@ async function save(ids: number[] | null) {
       <h2>分镜工作台</h2><span class="tag">{{ blocks.length }} 个分镜</span>
       <span v-if="pending">{{ pending }} 个分镜待核对</span>
       <span class="file">{{ board.filename }}</span>
+      <JianyingExport v-if="blocks.length" :project-id="projectId" />
       <VideoPanel v-if="current" @submitted="refreshProgress" :key="current.position" :block="current" :active="active(current.position)" :assets="assets" :project-id="projectId" />
     </div>
     <div v-if="blocks.length" class="batch">

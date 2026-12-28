@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -129,6 +129,10 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             db.execute("""UPDATE video_tasks SET selected=1 WHERE id IN (
                 SELECT MIN(id) FROM video_tasks WHERE status='completed' AND video_path IS NOT NULL
                 GROUP BY project_id,position
+            )""")
+        if version < 23:
+            db.execute("""CREATE TABLE jianying_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1), drafts_dir TEXT NOT NULL
             )""")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
