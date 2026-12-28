@@ -104,3 +104,11 @@
   .topnav a { min-width: auto; padding: 7px 8px; gap: 5px; }
   .connection > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+
+.task-count { font-size: 11px; padding: 2px 6px; background: #5048db; color: white; border-radius: 12px; }
+@media (max-width: 690px) {
+  .topbar-inner { display: flex; justify-content: space-between; gap: 6px; }
+  .wordmark span:last-child, .connection { display: none; }
+  .topnav a { min-width: auto; gap: 5px; padding-inline: 7px; }
+}
+@media (max-width: 385px) { .topnav svg, .topnav .settings-icon, .topnav .projects-icon { display: none; } }

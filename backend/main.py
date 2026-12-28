@@ -7,7 +7,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from backend.api import voices, health, images, model_channels, projects, storage, storyboard, videos, runtime, video_styles
+from backend.api import tasks, voices, health, images, model_channels, projects, storage, storyboard, videos, runtime, video_styles
 from backend.plugins.registry import VideoRegistry
 from backend.services.runtime import read_settings
 from backend.services.video_tasks import Stages
@@ -33,6 +33,10 @@ async def lifespan(app: FastAPI):
         app.state.video_plugins = VideoRegistry(app.state.database.parent / "plugins", app.state.uploaders)
         with db:
             db.execute("""
+                UPDATE image_tasks SET status='failed', error='服务已重启，请核对渠道记录后再试'
+                WHERE status IN ('queued','generating')
+            """)
+            db.execute("""
                 UPDATE assets SET status = 'failed', generation_error = '服务已重启，请核对渠道记录后再试',
                                   updated_at = CURRENT_TIMESTAMP WHERE status IN ('queued', 'generating')
             """)
@@ -54,6 +58,7 @@ async def lifespan(app: FastAPI):
 def create_app(database: Path = DATABASE) -> FastAPI:
     app = FastAPI(title="Drama Studio", lifespan=lifespan)
     app.state.database = database
+    app.include_router(tasks.router)
     app.include_router(health.router)
     app.include_router(model_channels.router)
     app.include_router(projects.router)

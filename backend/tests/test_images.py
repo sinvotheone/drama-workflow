@@ -131,10 +131,46 @@ class ImageTests(unittest.TestCase):
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
-            db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
+            db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE image_tasks; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
         with TestClient(create_app(self.database)) as reopened:
             self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
             self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])
+
+    def test_task_cancellation_and_retry_snapshot(self):
+        started, release = Event(), Event()
+
+        def respond(req):
+            started.set()
+            release.wait(10)
+            return httpx.Response(429)
+
+        self.send.side_effect = respond
+        with ThreadPoolExecutor(1) as workers:
+            run = workers.submit(self.generate, asset_ids=[1, 2], concurrency=1)
+            try:
+                self.assertTrue(started.wait(8))
+                self.assertEqual(self.client.get("/api/tasks/count").json(), 2)
+                result = self.client.get("/api/tasks?project=1&kind=image&status=queued").raise_for_status().json()
+                self.assertEqual(result["counts"], {"queued": 1, "active": 1})
+                self.assertEqual(result["items"][0]["id"], 2)
+                self.assertEqual(self.client.post("/api/tasks/image/1/cancel").status_code, 409)
+                self.client.post("/api/tasks/image/2/cancel").raise_for_status()
+            finally:
+                release.set()
+            run.result().raise_for_status()
+        self.assertEqual(self.send.call_count, 1)
+        self.assertEqual(self.client.get(self.url).json()["assets"][1]["status"], "pending")
+        self.assertEqual(self.client.get("/api/tasks?project=2").json()["items"], [])
+        self.assertNotIn("test-key", self.client.get("/api/tasks/image/1").text)
+        self.client.patch(self.url + "/1/prompt", json={"prompt": "变更"}).raise_for_status()
+        self.send.side_effect = None
+        self.send.return_value = self.success
+        self.client.post("/api/tasks/image/1/retry").raise_for_status()
+        self.assertEqual(json.loads(self.send.call_args.args[0].content)["prompt"], "书本")
+        self.assertEqual(self.client.get("/api/tasks/image/3/file").content, self.png)
+        self.assertEqual(self.client.post("/api/tasks/image/1/retry").status_code, 409)
+        self.assertEqual(self.client.get("/api/tasks/count").json(), 0)
+        self.assertEqual(self.client.get("/api/tasks?size=1&page=2").json()["items"][0]["status"], "cancelled")
 
     def test_channel_concurrency_across_projects(self):
         started = Barrier(3)

@@ -16,6 +16,10 @@ def update(database, task, status, *, remote_id=None, error=None, path=None):
             UPDATE video_tasks SET status = ?, remote_id = COALESCE(?, remote_id),
                 error = ?, video_path = ? WHERE id = ?
         """, (status, remote_id, error, path, task))
+        if status == "completed" and path:
+            db.execute("""UPDATE video_tasks AS t SET selected=1 WHERE id=? AND NOT EXISTS (
+                SELECT 1 FROM video_tasks WHERE project_id=t.project_id AND position=t.position AND selected=1
+            )""", (task,))
 
 
 async def run_video(database: Path, folder: Path, task: int, position: int, plugin: VideoPlugin,
@@ -28,7 +32,10 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
     try:
         if request is not None:
             async with stages.upload.slot():
-                update(database, task, "uploading")
+                with connect(database) as db, db:
+                    if not db.execute("UPDATE video_tasks SET status='uploading' WHERE id=? AND status='queued'",
+                                      (task,)).rowcount:
+                        return
                 media = await call(plugin.prepare_references, request)
             phase = "提交"
             update(database, task, "submitting")

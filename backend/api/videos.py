@@ -1,7 +1,10 @@
 import asyncio
 import sqlite3
+from io import BytesIO
 
-from fastapi import APIRouter, HTTPException, Request
+import av
+
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -65,7 +68,7 @@ def channel_plugin(request, db, channel_id):
 @router.get("")
 def list_tasks(project_id: int, position: int, db: DatabaseConnection):
     return [dict(r) for r in db.execute("""
-        SELECT id, status, remote_id, error, created_at, model FROM video_tasks
+        SELECT id, status, remote_id, error, created_at, model, selected FROM video_tasks
         WHERE project_id = ? AND position = ? ORDER BY id DESC
     """, (project_id, position))]
 
@@ -78,9 +81,15 @@ class Batch(BaseModel):
 @router.get("/progress")
 def progress(project_id: int, db: DatabaseConnection):
     return [dict(row) for row in db.execute("""
-        SELECT position, status FROM video_tasks WHERE id IN (
-            SELECT MAX(id) FROM video_tasks WHERE project_id = ? GROUP BY position
+        WITH summary AS (
+            SELECT position, COUNT(CASE WHEN status='completed' THEN 1 END) versions,
+                   MAX(CASE WHEN selected=1 THEN id END) selected_id,
+                   COALESCE(MAX(CASE WHEN status IN ('queued','uploading','submitting','running','downloading')
+                                     THEN id END), MAX(id)) current_id
+            FROM video_tasks WHERE project_id=? GROUP BY position
         )
+        SELECT s.position, s.versions, s.selected_id, t.id, t.status
+        FROM summary s JOIN video_tasks t ON t.id=s.current_id ORDER BY s.position
     """, (project_id,))]
 
 
@@ -120,7 +129,7 @@ def prepare(data, block, assets, folder, batch, style):
                         duration=data.duration, aspect_ratio=data.aspect_ratio, resolution=data.resolution)
 
 
-async def enqueue(project_id, items, concurrency, request, db):
+async def enqueue(project_id, items, concurrency, request, db, retry=None):
     data = items[0]
     if len({item.position for item in items}) != len(items):
         raise HTTPException(422, "不能重复选择同一分镜")
@@ -143,9 +152,14 @@ async def enqueue(project_id, items, concurrency, request, db):
     if issues:
         raise HTTPException(422, "请先核对参考素材：" + "；".join(issues))
     assets = {a["id"]: a for a in board["assets"]}
-    style = active_style(db)
+    if retry and (channel["base_url"] != retry["base_url"] or channel["protocol_id"] != retry["protocol_id"]):
+        raise HTTPException(409, "原渠道地址或协议已变更")
+    style = None if retry else active_style(db)
     prepared = [prepare(item, board["blocks"][item.position], assets, folder, concurrency is not None, style)
                 for item in items]
+    if retry:
+        # The stored prompt already includes style and reference mappings.
+        prepared[0] = prepared[0].model_copy(update={"prompt": data.prompt})
     try:
         models = await asyncio.to_thread(plugin.get_models)
     except (Exception, SystemExit):
@@ -165,6 +179,11 @@ async def enqueue(project_id, items, concurrency, request, db):
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            if retry:
+                latest = db.execute("SELECT MAX(id) FROM video_tasks WHERE project_id=? AND position=?",
+                                    (project_id, data.position)).fetchone()[0]
+                if latest != retry["id"]:
+                    raise HTTPException(409, "该分镜已有更新的任务")
             # The catalog request may take time. Pin the validated files before enqueuing.
             for item, params in zip(items, prepared):
                 for voice in item.audios:
@@ -217,14 +236,44 @@ async def resume(project_id: int, task: int, request: Request, db: DatabaseConne
     return {"id": task}
 
 
-@router.get("/{task}/file")
-def video_file(project_id: int, task: int, db: DatabaseConnection):
+def video_path(project_id, task, db):
     folder = project_folder(db, project_id)
     row = db.execute("""
         SELECT video_path FROM video_tasks WHERE project_id=? AND id=? AND status='completed'
     """, (project_id, task)).fetchone()
-    if row:
+    if row and row[0]:
         path = (folder / row[0]).resolve()
         if path.parent == (folder / "videos").resolve() and path.is_file():
-            return FileResponse(path, media_type="video/mp4")
+            return path
     raise HTTPException(404, "未找到视频文件")
+
+
+@router.get("/{task}/file")
+def video_file(project_id: int, task: int, db: DatabaseConnection):
+    return FileResponse(video_path(project_id, task, db), media_type="video/mp4")
+
+
+@router.put("/{task}/select")
+def select_video(project_id: int, task: int, db: DatabaseConnection):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        video_path(project_id, task, db)
+        db.execute("""UPDATE video_tasks SET selected=0 WHERE project_id=? AND selected=1
+                      AND position=(SELECT position FROM video_tasks WHERE id=?)""", (project_id, task))
+        db.execute("UPDATE video_tasks SET selected=1 WHERE id=?", (task,))
+    return {"id": task}
+
+
+@router.get("/{task}/thumbnail")
+def thumbnail(project_id: int, task: int, db: DatabaseConnection):
+    path = video_path(project_id, task, db)
+    try:
+        with av.open(str(path), format="mov", options={"protocol_whitelist": "file"}) as container:
+            frame = next(container.decode(video=0))
+            image = frame.to_image()
+            image.thumbnail((192, 108))
+            buf = BytesIO()
+            image.save(buf, "JPEG", quality=80)
+    except (av.FFmpegError, OSError, StopIteration, ValueError, IndexError):
+        raise HTTPException(404, "无法读取视频缩略图") from None
+    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

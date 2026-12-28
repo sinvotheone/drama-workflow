@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 22
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -105,6 +105,31 @@ def apply_migrations(db: sqlite3.Connection) -> None:
         if version < 20:
             db.execute("ALTER TABLE assets ADD COLUMN audio_path TEXT")
             db.execute("ALTER TABLE assets ADD COLUMN audio_seconds REAL")
+        if version < 21:
+            db.execute("""CREATE TABLE image_tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                channel_id INTEGER, protocol_id TEXT, base_url TEXT, model TEXT,
+                snapshot TEXT NOT NULL, status TEXT NOT NULL, error TEXT, image_path TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            db.execute("CREATE INDEX image_task_asset ON image_tasks(asset_id, id)")
+            db.execute("CREATE INDEX image_task_status ON image_tasks(status)")
+            db.execute("CREATE INDEX video_task_status ON video_tasks(status)")
+            db.execute("""INSERT INTO image_tasks(asset_id, snapshot, status, image_path, created_at)
+                          SELECT asset_id, json_object('prompt',prompt), 'completed', image_path, created_at
+                          FROM asset_images ORDER BY id""")
+            db.execute("""INSERT INTO image_tasks(asset_id, snapshot, status, error, created_at)
+                          SELECT id, json_object('prompt',prompt), status, generation_error, updated_at
+                          FROM assets WHERE status IN ('failed','queued','generating')""")
+        if version < 22:
+            db.execute("ALTER TABLE video_tasks ADD COLUMN selected INTEGER NOT NULL DEFAULT 0")
+            db.execute("""CREATE UNIQUE INDEX selected_video ON video_tasks(project_id, position)
+                          WHERE selected=1""")
+            db.execute("""UPDATE video_tasks SET selected=1 WHERE id IN (
+                SELECT MIN(id) FROM video_tasks WHERE status='completed' AND video_path IS NOT NULL
+                GROUP BY project_id,position
+            )""")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

@@ -2,6 +2,7 @@
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef } from 'vue'
 import { request } from '../api/http'
 import { projectsApi, type Storyboard, type StoryBlock, type ShotRef } from '../api/projects'
+import VideoPreview, { type VideoSummary } from '../components/projects/VideoPreview.vue'
 import VideoPanel from '../components/projects/VideoPanel.vue'
 import PreviewImage from '../components/projects/PreviewImage.vue'
 
@@ -64,9 +65,10 @@ const issues = ref<string[]>([])
 const warning = ref<HTMLDialogElement>()
 const stateLabels: Record<string, string> = {
   queued: '排队中', uploading: '上传中', submitting: '提交中', running: '生成中',
-  downloading: '下载中', failed: '失败', completed: '已完成', paused: '已暂停',
+  downloading: '下载中', failed: '失败', completed: '已完成', paused: '已暂停', cancelled: '已取消',
 }
-const states = ref<Record<number, string>>({})
+const summaries = ref<Record<number, VideoSummary>>({})
+const states = computed(() => Object.fromEntries(Object.values(summaries.value).map(t => [t.position, t.status])))
 const active = (pos: number) => ['queued', 'uploading', 'submitting', 'running', 'downloading'].includes(states.value[pos])
 const selectable = computed(() => visible.value.filter(b => !active(b.position)))
 const selected = computed(() => selectable.value.filter(b => checked.value.has(b.position)))
@@ -79,9 +81,9 @@ async function refreshProgress() {
   const stamp = ++version
   window.clearTimeout(timer)
   try {
-    const rows = await request<{position: number; status: string}[]>(`/projects/${props.projectId}/videos/progress`)
+    const rows = await request<VideoSummary[]>(`/projects/${props.projectId}/videos/progress`)
     if (stamp !== version) return
-    states.value = Object.fromEntries(rows.map(r => [r.position, r.status]))
+    summaries.value = Object.fromEntries(rows.map(r => [r.position, r]))
     progressError.value = ''
     if (!rows.some(r => active(r.position))) return
   } catch {
@@ -194,7 +196,7 @@ async function save(ids: number[] | null) {
       <h2>分镜工作台</h2><span class="tag">{{ blocks.length }} 个分镜</span>
       <span v-if="pending">{{ pending }} 个分镜待核对</span>
       <span class="file">{{ board.filename }}</span>
-      <VideoPanel v-if="current" @submitted="refreshProgress" :key="current.position" :block="current" :assets="assets" :project-id="projectId" />
+      <VideoPanel v-if="current" @submitted="refreshProgress" :key="current.position" :block="current" :active="active(current.position)" :assets="assets" :project-id="projectId" />
     </div>
     <div v-if="blocks.length" class="batch">
       <button class="secondary-button" :disabled="!selectable.length" @click="toggleAll">
@@ -228,6 +230,10 @@ async function save(ids: number[] | null) {
             <strong>{{ b.title }}</strong><small>{{ b.detail }}</small>
             <span>{{ b.shots }} 个子镜头 · {{ b.refs.length }} 项引用</span>
             <small v-if="count(b)" class="warn">{{ count(b) }} 待核对</small>
+            <img v-if="summaries[b.position]?.selected_id" class="cover" loading="lazy" alt="选用视频缩略图"
+              :key="summaries[b.position].selected_id!" :src="'/api/projects/' + projectId + '/videos/' + summaries[b.position].selected_id + '/thumbnail'"
+              @error="($event.target as HTMLImageElement).style.display = 'none'">
+            <small v-if="summaries[b.position]?.selected_id" class="state">已选用 · {{ summaries[b.position].versions }} 版</small>
             <small v-if="states[b.position]" class="state">{{ stateLabels[states[b.position]] }}</small>
             </button>
           </div>
@@ -240,9 +246,13 @@ async function save(ids: number[] | null) {
             <small>{{ current.original !== null ? '已编辑 · ' : '' }}{{ current.shots }} 个子镜头</small>
             <button class="toggle" @click="editBlock">编辑提示词</button>
           </header>
-          <div :key="current.position" ref="reader" class="scroll text">
-            <div v-for="(line, i) in current.content.split(/\r?\n/)" :key="i"
-              :class="{ marker: line.startsWith('【镜头'), scene: line.startsWith('场景：'), cast: line.startsWith('人物：') }">{{ line }}</div>
+          <div :key="current.position" ref="reader" class="scroll">
+            <VideoPreview :project-id="projectId" :position="current.position" :summary="summaries[current.position]"
+              :status-label="stateLabels[states[current.position]]" @refresh="refreshProgress" />
+            <div class="text">
+              <div v-for="(line, i) in current.content.split(/\r?\n/)" :key="i"
+                :class="{ marker: line.startsWith('【镜头'), scene: line.startsWith('场景：'), cast: line.startsWith('人物：') }">{{ line }}</div>
+            </div>
           </div>
         </article>
         <aside class="panel refs" :key="current.position">
@@ -314,6 +324,9 @@ async function save(ids: number[] | null) {
 </template>
 
 <style scoped>
+.script > .scroll { padding:0; }
+.cover { grid-column:1 / -1; width:100%; height:70px; object-fit:contain; background:#131726; border-radius:7px; }
+
 dialog.editor { width: min(820px, 94vw); }
 .editor textarea, .custom-name input { font: inherit; width: 100%; color: inherit; padding: 12px; border: 1px solid var(--border); border-radius: 9px; }
 .editor textarea { line-height: 1.75; height: 54dvh; resize: vertical; }

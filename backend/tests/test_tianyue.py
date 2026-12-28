@@ -107,6 +107,42 @@ class TianyueTests(unittest.TestCase):
         self.assertEqual(body["audio_urls"], ["https://tos/" + Path(v["audio_path"]).name for v in (b, a)])
         self.assertEqual(body["prompt"], "@图片1 教室\n@音频1 对应姜棠的声音\n@音频2 对应苏晚的声音\n\n对白")
 
+    def test_video_selection_and_history(self):
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.wait("completed")
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.wait("completed")
+        summary = self.client.get(self.url + "/progress").json()[0]
+        self.assertEqual((summary["selected_id"], summary["versions"]), (1, 2))
+        self.assertEqual(self.client.put("/api/projects/2/videos/2/select").status_code, 404)
+        self.client.put(self.url + "/2/select").raise_for_status()
+        self.client.post(self.url, json=self.payload).raise_for_status()
+        self.wait("completed")
+        with TestClient(create_app(self.db)) as other:
+            history = other.get(self.url + "?position=0").json()
+            self.assertEqual([t["id"] for t in history if t["selected"]], [2])
+            self.assertEqual(other.get(self.url + "/progress").json()[0]["versions"], 3)
+            self.assertEqual(other.get(self.url + "/2/file", headers={"Range":"bytes=0-7"}).content, MP4[:8])
+            with connect(self.db) as db:
+                path = db.execute("SELECT video_path FROM video_tasks WHERE id=1").fetchone()[0]
+            (self.db.parent / "projects/1" / path).unlink()
+            self.assertEqual(other.put(self.url + "/1/select").status_code, 404)
+            self.assertEqual(other.get(self.url + "/progress").json()[0]["selected_id"], 2)
+            self.assertEqual(other.get(self.url + "/1/thumbnail").status_code, 404)
+            import av
+            path = self.db.parent / "projects/1/videos/分镜001_2.mp4"
+            path.unlink()
+            with av.open(str(path), "w") as movie:
+                stream = movie.add_stream("mpeg4", rate=25)
+                stream.width, stream.height, stream.pix_fmt = 320, 180, "yuv420p"
+                frame = av.VideoFrame.from_image(Image.new("RGB", (320, 180), "blue"))
+                for packet in stream.encode(frame) + stream.encode():
+                    movie.mux(packet)
+            response = other.get(self.url + "/2/thumbnail").raise_for_status()
+            from io import BytesIO
+            with Image.open(BytesIO(response.content)) as cover:
+                self.assertEqual(cover.size, (192, 108))
+
     def test_upload_submit_download(self):
         self.client.post(self.url, json=self.payload).raise_for_status()
         task = self.wait("completed")
@@ -166,6 +202,32 @@ class TianyueTests(unittest.TestCase):
             self.assertEqual(self.batch([0, 1], 128).status_code, 202)
             schedule.assert_awaited_once()
             self.assertEqual(self.batch([0], 1).status_code, 409)
+
+    def test_task_centre_video_actions(self):
+        self.set_blocks(2)
+        self.client.put("/api/settings/video-styles/active", json={"id": 1}).raise_for_status()
+        with patch("backend.api.videos.schedule") as mocked:
+            self.batch([0, 1], 1).raise_for_status()
+            args = mocked.call_args.args
+        self.client.post("/api/tasks/video/2/cancel").raise_for_status()
+        self.result = dict(status="failed", error="模拟失败")
+        self.client.portal.call(schedule, *args)
+        self.wait("failed")
+        original = self.client.get("/api/tasks/video/1").json()["snapshot"]["prompt"]
+        self.assertTrue(original.startswith("超写实"))
+        self.result = dict(status="completed")
+        self.download_status = 503
+        self.client.post("/api/tasks/video/1/retry").raise_for_status()
+        self.wait("paused")
+        self.assertEqual(self.client.post("/api/tasks/video/3/retry").status_code, 409)
+        self.download_status = 200
+        self.client.post("/api/tasks/video/3/resume").raise_for_status()
+        self.wait("completed")
+        self.assertEqual(self.client.get("/api/tasks/video/3/file").content, MP4)
+        self.assertEqual(self.client.get("/api/tasks?kind=video").json()["counts"],
+                         dict(failed=1, completed=1, cancelled=1))
+        prompts = [json.loads(call.content)["prompt"] for call in self.calls if call.url.path == "/v1/videos"]
+        self.assertEqual(prompts, [original, original])
 
     def test_limit_and_queued_progress(self):
         self.set_blocks(4)

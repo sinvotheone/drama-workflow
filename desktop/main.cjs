@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
@@ -66,7 +66,21 @@ async function openWindow() {
         })
         return result.canceled ? null : result.filePaths[0]
       })
-      window.once('closed', () => ipcMain.removeHandler('choose-projects-dir'))
+      ipcMain.handle('reveal-task', async (event, kind, id) => {
+        if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+            new URL(event.senderFrame.url).origin !== url || !['image', 'video'].includes(kind) ||
+            !Number.isSafeInteger(id) || id < 1) return false
+        const response = await fetch(`${url}/api/tasks/${kind}/${id}`, { redirect: 'error' })
+        if (!response.ok) return false
+        const result = await response.json()
+        if (!result.path) return false
+        shell.showItemInFolder(result.path)
+        return true
+      })
+      window.once('closed', () => {
+        ipcMain.removeHandler('choose-projects-dir')
+        ipcMain.removeHandler('reveal-task')
+      })
       await window.loadURL(url)
       return
     }

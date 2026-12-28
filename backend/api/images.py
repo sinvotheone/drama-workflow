@@ -1,3 +1,4 @@
+import json
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
@@ -25,6 +26,10 @@ class GenerationInput(BaseModel):
 @router.post("/generate", status_code=202)
 def generate(project_id: int, options: GenerationInput, db: DatabaseConnection,
              request: Request, tasks: BackgroundTasks):
+    return enqueue_images(project_id, options, db, request, tasks)
+
+
+def enqueue_images(project_id, options, db, request, tasks, retry=None):
     ids = list(dict.fromkeys(options.asset_ids))
     if options.aspect_ratio not in SIZES:
         raise HTTPException(422, "不支持该图片比例")
@@ -49,8 +54,24 @@ def generate(project_id: int, options: GenerationInput, db: DatabaseConnection,
         folder = data_dir(db) / rows[0]["storage_path"]
         if not (folder / "images").is_dir():
             raise HTTPException(409, "项目图片目录不存在，请检查项目路径")
-        jobs = [(row["id"], ImageParams(options.model, row["prompt"], options.aspect_ratio,
-                                       options.resolution)) for row in rows]
+        if retry:
+            latest = db.execute("SELECT id FROM image_tasks WHERE asset_id=? ORDER BY id DESC LIMIT 1",
+                                (retry["asset_id"],)).fetchone()
+            if latest[0] != retry["id"]:
+                raise HTTPException(409, "该资产已有更新的任务")
+            if retry["base_url"] != connection.base_url or retry["protocol_id"] != protocol.id:
+                raise HTTPException(409, "原渠道地址或协议已变更")
+        jobs = []
+        for row in rows:
+            prompt = json.loads(retry["snapshot"])["prompt"] if retry else row["prompt"]
+            params = ImageParams(options.model, prompt, options.aspect_ratio, options.resolution)
+            snapshot = options.model_dump(exclude={"asset_ids", "concurrency"}) | {"prompt": prompt}
+            task_id = db.execute("""
+                INSERT INTO image_tasks(asset_id,channel_id,protocol_id,base_url,model,snapshot,status)
+                VALUES(?,?,?,?,?,?,'queued')
+            """, (row["id"], options.channel_id, protocol.id, connection.base_url, options.model,
+                  json.dumps(snapshot, ensure_ascii=False))).lastrowid
+            jobs.append((task_id, row["id"], params))
         db.executemany("""
             UPDATE assets SET status = 'queued', generation_error = NULL, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?

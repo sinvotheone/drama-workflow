@@ -137,7 +137,7 @@ class ChannelQueue:
 
 
 async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
-                         jobs: list[tuple[int, ImageParams]], queue: ChannelQueue, concurrency: int, timeout: int):
+                         jobs: list[tuple[int, int, ImageParams]], queue: ChannelQueue, concurrency: int, timeout: int):
     async with queue.condition:
         queue.limit = concurrency
         queue.condition.notify_all()
@@ -146,20 +146,24 @@ async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, 
     with (ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="image") as executor,
           httpx.Client(timeout=timeout, trust_env=False, limits=limits) as client):
         await asyncio.gather(*(queue.run(executor, generate_one, database, folder, protocol, connection,
-                                         client, asset_id, params) for asset_id, params in jobs))
+                                         client, task, asset_id, params) for task, asset_id, params in jobs))
 
 
 def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
-                 client: httpx.Client, asset_id: int, params: ImageParams):
+                 client: httpx.Client, task: int, asset_id: int, params: ImageParams):
     with connect(database) as db:
         with _image_write, db:
+            if not db.execute("UPDATE image_tasks SET status='generating' WHERE id=? AND status='queued'",
+                              (task,)).rowcount:
+                return
             claimed = db.execute("""
                 UPDATE assets SET status = 'generating', updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'queued'
                 RETURNING name, variant, asset_code
             """, (asset_id,)).fetchone()
-        if claimed is None:
-            return
+            if claimed is None:
+                db.execute("UPDATE image_tasks SET status='cancelled' WHERE id=?", (task,))
+                return
         path = error = None
         try:
             request = protocol.build_request(connection, params)
@@ -181,6 +185,8 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
         except Exception:
             error = "图片处理失败，请检查渠道配置和响应格式"
         with _image_write, db:
+            db.execute("UPDATE image_tasks SET status=?,error=?,image_path=? WHERE id=?",
+                       ("failed" if error else "completed", error, path, task))
             if path:
                 db.execute("INSERT INTO asset_images (asset_id, image_path, prompt) VALUES (?, ?, ?)",
                            (asset_id, path, params.prompt))

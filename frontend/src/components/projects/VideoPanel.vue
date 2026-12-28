@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { videoStyles, type VideoStyle } from '../../api/videoStyles'
 import { request } from '../../api/http'
 import { modelChannelsApi, type ModelChannel, type VideoModel } from '../../api/modelChannels'
 import type { StoryBlock, ReferenceAsset } from '../../api/projects'
 
 const props = defineProps<{ projectId: number; block: StoryBlock; assets: Map<number, ReferenceAsset>
-  batch?: StoryBlock[] }>()
+  batch?: StoryBlock[]; active?: boolean }>()
 const emit = defineEmits<{ submitted: [] }>()
 const url = `/projects/${props.projectId}/videos`
-const states = { queued: '排队中', uploading: '上传参考素材', submitting: '提交中', running: '生成中', downloading: '下载中',
-  failed: '失败', completed: '已完成', paused: '已暂停' }
-type Task = {id: number; model: string; remote_id: string | null; status: keyof typeof states; error: string | null}
 const dialog = ref<HTMLDialogElement>()
 const channels = ref<ModelChannel[]>([])
 const channelId = ref<number>()
@@ -22,8 +19,6 @@ const caps = computed(() => models.value.find(m => m.id === modelId.value)?.capa
 const ratio = ref('')
 const resolution = ref('')
 const duration = ref<number>()
-const tasks = ref<Task[]>([])
-const active = computed(() => tasks.value.find(t => ['queued', 'uploading', 'submitting', 'running', 'downloading'].includes(t.status)))
 const error = ref('')
 const busy = ref(false)
 const loading = ref(false)
@@ -80,21 +75,6 @@ const mappingFor = (block: StoryBlock, ids: number[]) => ids.map((id, i) => {
 const mapping = computed(() => mappingFor(props.block, chosen.value))
 watch(mapping, value => { mappingDraft.value = value })
 const message = (e: unknown) => e instanceof Error ? e.message : '操作失败'
-let timer: number | undefined
-let disposed = false
-let revision = 0
-
-async function refresh() {
-  const version = ++revision
-  window.clearTimeout(timer)
-  try {
-    const rows = await request<Task[]>(url + '?position=' + props.block.position)
-    if (version === revision) tasks.value = rows
-  } catch (e) { error.value = message(e) }
-  if (!disposed && active.value && version === revision) timer = window.setTimeout(refresh, 3000)
-}
-onUnmounted(() => { disposed = true; window.clearTimeout(timer) })
-
 async function open() {
   error.value = ''
   dialog.value?.showModal()
@@ -104,7 +84,6 @@ async function open() {
   chosen.value = [...ready.value]
   mappingDraft.value = mapping.value
   useBlockTime.value = true
-  if (!props.batch) await refresh()
   try {
     const [allChannels, protocols, currentStyle] = await Promise.all([
       modelChannelsApi.list(), modelChannelsApi.protocols(), videoStyles.active(),
@@ -112,7 +91,7 @@ async function open() {
     style.value = currentStyle
     channels.value = allChannels.filter(c => c.kind === 'video' && protocols.video.some(p => p.id === c.protocol_id))
     if (!channel.value) channelId.value = channels.value[0]?.id
-    if (channel.value && !active.value && (props.batch || !missing.value.length)) await readModels()
+    if (channel.value && !props.active && (props.batch || !missing.value.length)) await readModels()
   } catch (e) { error.value = message(e) }
 }
 
@@ -142,12 +121,12 @@ watch(caps, c => {
   resolution.value = c.resolutions[0]
 })
 
-async function submit(task?: Task) {
-  if (active.value || busy.value || (!task && limitError.value)) return
+async function submit() {
+  if (props.active || busy.value || limitError.value) return
   busy.value = true
   error.value = ''
   try {
-    if (!task && props.batch) {
+    if (props.batch) {
       const items = batchRows.value.map(({ block, ids, seconds }) => ({
         channel_id: channelId.value, model: modelId.value, position: block.position,
         aspect_ratio: ratio.value, resolution: resolution.value, duration: seconds,
@@ -159,30 +138,23 @@ async function submit(task?: Task) {
       emit('submitted')
       return
     }
-    if (task) await request(url + '/' + task.id + '/resume', 'POST')
-    else await request(url, 'POST', {
+    await request(url, 'POST', {
       channel_id: channelId.value, model: modelId.value, position: props.block.position,
       aspect_ratio: ratio.value, resolution: resolution.value, duration: duration.value,
       prompt: prompt.value.trim(), image_mapping: mappingDraft.value.trim(), audios: audioFiles(props.block),
       images: chosen.value.map(id => ({ id, image_path: props.assets.get(id)?.image_path })),
     })
     emit('submitted')
-    await refresh()
+    dialog.value?.close()
   } catch (e) { error.value = message(e) }
   finally { busy.value = false }
 }
 </script>
 
 <template>
-  <button v-if="!batch" class="primary" @click="open">{{ active ? states[active.status] : '生成视频' }}</button>
+  <button v-if="!batch" class="primary" :disabled="active" @click="open">{{ active ? '生成中' : '生成视频' }}</button>
   <dialog ref="dialog" @cancel="busy && $event.preventDefault()" aria-label="分镜视频">
     <header><h2>{{ batch ? '批量生成 · ' + batch.length + ' 个分镜' : block.title + ' · 视频生成' }}</h2><button class="secondary-button" :disabled="busy" @click="dialog?.close()">关闭</button></header>
-    <div v-for="t in tasks" :key="t.id" class="task">
-      <span>#{{ t.id }} · {{ t.model }} · {{ states[t.status] }} {{ t.remote_id }}</span>
-      <button v-if="t.status === 'paused'" class="secondary-button" :disabled="!!active || busy" @click="submit(t)">继续查询和下载</button>
-      <p v-if="t.error" role="alert">{{ t.error }}</p>
-      <video v-if="t.status === 'completed'" controls preload="none" :src="'/api' + url + '/' + t.id + '/file'"></video>
-    </div>
     <p v-if="!batch && missing.length" role="alert">请先核对或忽略以下引用：{{ missing.join('、') }}</p>
     <fieldset v-if="!active && (batch || !missing.length)" :disabled="busy || loading">
       <p v-if="!channels.length">请到设置中启用视频插件、添加视频渠道并勾选模型。</p>
@@ -290,8 +262,6 @@ select, textarea { padding: 9px; border: 1px solid var(--border); color: inherit
 .images input { accent-color: var(--blue); }
 img { width: 64px; height: 44px; object-fit: contain; }
 p { font: inherit; line-height: 1.6; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-.task { background: #f4f5fc; border-radius: 10px; padding: 12px; margin-top: 10px; overflow-wrap: anywhere; }
-video { display: block; width: 100%; max-height: 36dvh; margin-top: 10px; background: black; }
 .batch-list { max-height: 32dvh; overflow: auto; background: #f5f6fa; border-radius: 10px; }
 details { padding: 10px 14px; border-bottom: 1px solid var(--border); }
 summary { cursor: pointer; }
