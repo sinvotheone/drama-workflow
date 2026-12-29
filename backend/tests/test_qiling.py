@@ -35,8 +35,9 @@ class QilingTests(unittest.TestCase):
         self.enable(True)
         card = dict(name="a.md", content="## 场景\n### SC-01 教室\n- 场景生成提示词：空景\n- 正面构图提示：平视")
         story = dict(name="b.md", content="".join(f"## 区块{i}（5秒）\n场景：教室·内景·日。\n" for i in (1, 2)))
-        self.client.post("/api/projects", json=dict(title="测试", asset=card, storyboard=story)).raise_for_status()
-        Image.new("RGB", (16, 16)).save(root / "projects/1/images/a.png")
+        project = self.client.post("/api/projects", json=dict(title="测试", asset=card, storyboard=story)).raise_for_status().json()
+        self.folder = Path(project["storage_path"])
+        Image.new("RGB", (16, 16)).save(self.folder / "images/a.png")
         with connect(db) as conn, conn:
             conn.execute("UPDATE assets SET image_path='images/a.png' WHERE id=1")
         channel = self.client.post(CHANNELS, json=dict(

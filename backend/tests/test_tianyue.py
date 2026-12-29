@@ -32,8 +32,9 @@ class TianyueTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(create_app(self.db)))
         card = dict(name="a.md", content="## 场景\n### SC-01 教室\n- 场景生成提示词：空景\n- 正面构图提示：平视")
         story = dict(name="b.md", content="## 区块1（30秒）\n【镜头1】\n场景：教室·内景·日。")
-        self.client.post("/api/projects", json=dict(title="测试", asset=card, storyboard=story)).raise_for_status()
-        Image.new("RGB", (16, 16)).save(self.db.parent / "projects/1/images/a.png")
+        project = self.client.post("/api/projects", json=dict(title="测试", asset=card, storyboard=story)).raise_for_status().json()
+        self.folder = Path(project["storage_path"])
+        Image.new("RGB", (16, 16)).save(self.folder / "images/a.png")
         with connect(self.db) as db, db:
             db.execute("UPDATE assets SET image_path='images/a.png' WHERE id=1")
         channel = self.client.post("/api/settings/channels", json=dict(
@@ -125,12 +126,12 @@ class TianyueTests(unittest.TestCase):
             self.assertEqual(other.get(self.url + "/2/file", headers={"Range":"bytes=0-7"}).content, MP4[:8])
             with connect(self.db) as db:
                 path = db.execute("SELECT video_path FROM video_tasks WHERE id=1").fetchone()[0]
-            (self.db.parent / "projects/1" / path).unlink()
+            (self.folder / path).unlink()
             self.assertEqual(other.put(self.url + "/1/select").status_code, 404)
             self.assertEqual(other.get(self.url + "/progress").json()[0]["selected_id"], 2)
             self.assertEqual(other.get(self.url + "/1/thumbnail").status_code, 404)
             import av
-            path = self.db.parent / "projects/1/videos/分镜001_2.mp4"
+            path = self.folder / "videos/分镜001_2.mp4"
             path.unlink()
             with av.open(str(path), "w") as movie:
                 stream = movie.add_stream("mpeg4", rate=25)

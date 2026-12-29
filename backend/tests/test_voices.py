@@ -36,7 +36,8 @@ class VoiceTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(create_app(self.db)))
         card = dict(name="a.md", content="## 道具\n### PR-01 书\n- 道具生成提示词：书")
         story = dict(name="b.md", content="## 区块1\n开场")
-        self.client.post("/api/projects", json=dict(title="示例", asset=card, storyboard=story)).raise_for_status()
+        project = self.client.post("/api/projects", json=dict(title="示例", asset=card, storyboard=story)).raise_for_status().json()
+        self.folder = Path(project["storage_path"])
         self.voice = add_voice(self.client, "苏晚")
 
     def test_storage_preview_replace_delete(self):
@@ -46,7 +47,7 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(asset["audio_path"], self.voice["audio_path"])
             self.assertEqual(client.get(self.url).content, sample())
             self.assertEqual(client.get(self.url, headers={"Range": "bytes=0-3"}).content, b"RIFF")
-            path = self.db.parent / "projects/1" / self.voice["audio_path"]
+            path = self.folder / self.voice["audio_path"]
             new = client.put(self.url + "?ext=wav", content=sample()).raise_for_status().json()
             self.assertFalse(path.exists())
             self.assertNotEqual(new["audio_path"], self.voice["audio_path"])

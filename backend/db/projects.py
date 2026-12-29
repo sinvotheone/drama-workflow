@@ -26,7 +26,7 @@ def create_project(db: sqlite3.Connection, project: ProjectInput):
             VALUES (?, ?, ?, ?, ?)
         """, (row["id"], project.asset.name, project.asset.content, project.storyboard.name, project.storyboard.content))
         import_assets(db, row["id"], project.asset.content)
-        with project_folder(db, row["id"], project.asset.content, project.storyboard.content) as folder:
+        with project_folder(db, row["id"], row["title"], project.asset.content, project.storyboard.content) as folder:
             db.commit()
     return {**dict(row), "asset_name": project.asset.name, "storyboard_name": project.storyboard.name,
             "storage_path": str(folder)}

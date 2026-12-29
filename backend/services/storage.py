@@ -1,8 +1,9 @@
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from uuid import uuid4
+from itertools import count
 
 
 def data_dir(db: sqlite3.Connection) -> Path:
@@ -49,19 +50,28 @@ def set_projects_dir(db: sqlite3.Connection, value: str | None):
         db.execute("INSERT OR REPLACE INTO storage_settings (id, projects_dir) VALUES (1, ?)", (str(path),))
 
 
+def project_directory_name(title: str) -> str:
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")[:48].rstrip(" .") or "项目"
+    if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]",
+                    name.partition(".")[0].rstrip().upper()):
+        name = "_" + name
+    return name
+
+
 @contextmanager
-def project_folder(db: sqlite3.Connection, project_id: int, asset: str, storyboard: str):
+def project_folder(db: sqlite3.Connection, project_id: int, title: str, asset: str, storyboard: str):
     root = projects_dir(db)
     default = data_dir(db) / "projects"
     if root == default:
         root.mkdir(exist_ok=True)
-    folder = root / str(project_id)
-    try:
-        folder.mkdir()
-    except FileExistsError:
-        # Another database or a previous interrupted import may already own this ID.
-        folder = root / f"{project_id}-{uuid4().hex[:10]}"
-        folder.mkdir()
+    stem = project_directory_name(title)
+    for number in count(1):
+        folder = root / (stem if number == 1 else f"{stem} ({number})")
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            continue
     created = [folder]
     try:
         for name in ("documents", "images", "videos", "exports"):
@@ -98,7 +108,7 @@ def initialize_storage(db: sqlite3.Connection):
         with db:
             db.execute("BEGIN IMMEDIATE")
             documents = db.execute("""
-                SELECT asset_content, storyboard_content FROM project_documents
+                SELECT title, asset_content, storyboard_content FROM project_documents
                 JOIN projects ON id = project_id WHERE id = ? AND storage_path IS NULL
             """, (row["id"],)).fetchone()
             if documents:

@@ -160,22 +160,30 @@ class ProjectTests(unittest.TestCase):
         payload = dict(title="项目", asset=dict(name="a.txt", content="原文\r\n第二行"),
                        storyboard=dict(name="s.md", content="分镜"))
         first = self.client.post("/api/projects", json=payload).json()
-        self.assertEqual(Path(first["storage_path"]), root / "projects/1")
+        self.assertEqual(Path(first["storage_path"]), root / "projects/项目")
         custom = root / "素材 目录"
-        (custom / "2").mkdir(parents=True)
-        (custom / "2/keep").write_text("existing")
+        (custom / "项目").mkdir(parents=True)
+        (custom / "项目/keep").write_text("existing")
         self.assertEqual(self.client.put(url, json={"projects_dir": str(custom)}).status_code, 200)
         with TestClient(create_app(self.db)) as client:
             self.assertEqual(Path(client.get(url).json()["projects_dir"]), custom.resolve())
             second = client.post("/api/projects", json=payload).json()
             folder = Path(second["storage_path"])
-            self.assertEqual(folder.parent, custom.resolve())
-            self.assertEqual((custom / "2/keep").read_text(), "existing")
+            self.assertEqual(folder, custom.resolve() / "项目 (2)")
+            self.assertEqual((custom / "项目/keep").read_text(), "existing")
             self.assertEqual({f.name for f in folder.iterdir()}, {"documents", "images", "videos", "exports"})
             self.assertEqual((folder / "documents/assets.md").read_bytes(), payload["asset"]["content"].encode())
             self.assertEqual(client.put(url, json={"projects_dir": None}).status_code, 200)
             self.assertEqual(client.get("/api/projects").json(), [second, first])
             self.assertEqual(Path(client.get(url).json()["projects_dir"]), root / "projects")
+
+    def test_unsafe_titles_are_sanitized_without_changing_project_title(self):
+        doc = dict(name="test.md", content="素材")
+        for title, name in (("剧名:上/下", "剧名_上_下"), ("NUL.txt", "_NUL.txt"), ("..", "项目")):
+            project = self.client.post("/api/projects", json=dict(title=title, asset=doc, storyboard=doc))
+            data = project.raise_for_status().json()
+            self.assertEqual(data["title"], title)
+            self.assertEqual(Path(data["storage_path"]).name, name)
 
     def test_missing_directory_does_not_leave_a_partial_project(self):
         url = "/api/settings/storage"
@@ -251,7 +259,7 @@ class MigrationTests(unittest.TestCase):
             initialize_database(path)
             with TestClient(create_app(path)) as client:
                 self.assertEqual(client.get("/api/projects/8").json()["storyboard_content"], "镜头")
-                self.assertEqual((path.parent / "projects/8/documents/storyboard.md").read_text(encoding="utf8"), "镜头")
+                self.assertEqual((path.parent / "projects/原项目/documents/storyboard.md").read_text(encoding="utf8"), "镜头")
                 channel = client.get("/api/settings/channels").json()[0]
                 self.assertEqual((channel["id"], channel["protocol_id"]), (4, "gpt_image_json"))
             with connect(path) as db:

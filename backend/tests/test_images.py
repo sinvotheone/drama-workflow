@@ -28,7 +28,9 @@ class ImageTests(unittest.TestCase):
 ### PR-02 笔
 - 道具生成提示词：铅笔""")
         for title in ("甲", "乙"):
-            self.client.post("/api/projects", json=dict(title=title, asset=card, storyboard=card)).raise_for_status()
+            project = self.client.post("/api/projects", json=dict(title=title, asset=card, storyboard=card)).raise_for_status().json()
+            if title == "甲":
+                self.folder = Path(project["storage_path"])
         channel = self.client.post("/api/settings/channels", json=dict(
             name="图", kind="image", base_url="https://example.org", models=["gpt-image-2"], api_key="test-key"
         )).json()
@@ -58,7 +60,7 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(json.loads(request.content), dict(model="gpt-image-2", prompt="书本", n=1, size="1440x2560"))
         item = self.client.get(self.url).json()["assets"][0]
         self.assertEqual(item["status"], "completed")
-        self.assertEqual((self.database.parent / "projects/1" / item["image_path"]).read_bytes(), self.png)
+        self.assertEqual((self.folder / item["image_path"]).read_bytes(), self.png)
         self.send.return_value = httpx.Response(429, text="test-key")
         self.assertEqual(self.generate().status_code, 202)
         failed = self.client.get(self.url).json()["assets"][0]
@@ -117,7 +119,7 @@ class ImageTests(unittest.TestCase):
         with connect(self.database) as db:
             db.execute("UPDATE assets SET name = '陈知年', variant = '9岁｜常态/室内', asset_code = 'CH-01-V01' WHERE id = 1")
             db.commit()
-        folder = self.database.parent / "projects/1/images"
+        folder = self.folder / "images"
         existing = folder / "陈知年_9岁_常态_室内_CH-01-V01_001.png"
         existing.write_bytes(b"original")
         self.send.return_value = self.success
@@ -128,7 +130,7 @@ class ImageTests(unittest.TestCase):
     def test_v12_recovers_earlier_files(self):
         self.send.return_value = self.success
         self.generate().raise_for_status()
-        folder = self.database.parent / "projects/1/images"
+        folder = self.folder / "images"
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
