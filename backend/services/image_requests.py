@@ -19,6 +19,7 @@ from backend.protocols.registry import IMAGE_PROTOCOLS
 
 
 def image_channel(db: sqlite3.Connection, channel_id: int) -> tuple[ImageProtocol, Connection]:
+    """返回协议和url key"""
     channel = get_connection_settings(db, channel_id)
     if channel is None or channel["kind"] != "image":
         raise ValueError("请选择图片渠道")

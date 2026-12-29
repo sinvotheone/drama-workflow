@@ -24,6 +24,14 @@ npm.cmd run desktop
 
 开发时也可以打开两个终端，分别运行 `npm.cmd run dev:api` 和 `npm.cmd run dev`。浏览器访问 Vite 输出的地址，默认是 `http://127.0.0.1:5173`。
 
+## 下载 Windows 安装版
+
+前往 [GitHub Releases](https://github.com/sinvotheone/drama-workflow/releases) 下载 Windows x64 安装程序。安装版自带 Electron 和 Python 后端，可直接启动。剪映草稿仍需用剪映专业版打开。
+
+安装版默认把用户数据保存在 `%LOCALAPPDATA%\DramaWorkflow`。开发环境的 `data/` 不会打入安装包或自动迁移。应用内自动更新尚未接入，新版本可从 Releases 下载。
+
+维护者可在 Windows x64 上运行 `npm.cmd run dist:win` 构建安装包。构建机需要前文所列开发环境和网络连接，产物位于 `release/`。
+
 ## 渠道配置
 
 首次生成前，在「设置 → 模型服务」配置服务地址、密钥和可用模型。

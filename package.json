@@ -1,6 +1,6 @@
 {
   "name": "drama-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -8,7 +8,8 @@
     "dev": "vite",
     "dev:api": ".venv\\Scripts\\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8011 --reload --reload-dir backend",
     "build": "vue-tsc --noEmit -p frontend/tsconfig.json && vite build",
-    "desktop": "npm run build && electron ."
+    "desktop": "npm run build && electron .",
+    "dist:win": "npm run build && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-windows-python.ps1 && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "highlight.js": "^11.13.0",
@@ -17,8 +18,11 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
     "electron": "^45.7.0",
+    "electron-builder": "26.18.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.2",
     "vue-tsc": "^3.4.1"
-  }
+  },
+  "description": "Local AI drama production workspace",
+  "author": "Drama Workflow contributors"
 }

@@ -5,10 +5,14 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const root = path.resolve(__dirname, '..')
+if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('io.github.sinvotheone.dramaworkflow')
 let backend
 
 function startBackend() {
-  const python = process.platform === 'win32'
+  const backendRoot = app.isPackaged ? process.resourcesPath : root
+  const python = app.isPackaged
+    ? path.join(backendRoot, 'python', 'python.exe')
+    : process.platform === 'win32'
     ? path.join(root, '.venv', 'Scripts', 'python.exe')
     : path.join(root, '.venv', 'bin', 'python')
   const env = { ...process.env }
@@ -18,7 +22,7 @@ function startBackend() {
       : app.getPath('userData')
   }
   backend = spawn(python, ['-m', 'backend.main'], {
-    cwd: root,
+    cwd: backendRoot,
     env,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -54,6 +58,7 @@ async function openWindow() {
         width: 1240,
         height: 820,
         autoHideMenuBar: true,
+        icon: path.join(__dirname, 'icon.ico'),
         webPreferences: {
           contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs'),
         },

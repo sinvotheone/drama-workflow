@@ -1,0 +1,36 @@
+appId: io.github.sinvotheone.dramaworkflow
+productName: Drama Workflow
+directories:
+  output: release
+files:
+  - desktop/**/*
+  - package.json
+  - "!node_modules/**"
+extraResources:
+  - from: .build/python
+    to: python
+  - from: backend
+    to: backend
+    filter:
+      - "**/*.py"
+      - "!tests/**"
+      - "!**/__pycache__/**"
+  - from: frontend/dist
+    to: frontend/dist
+  - from: vendor/jianying-editor
+    to: vendor/jianying-editor
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+win:
+  icon: desktop/icon.ico
+  target: nsis
+  artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+publish:
+  provider: github
+  owner: sinvotheone
+  repo: drama-workflow
