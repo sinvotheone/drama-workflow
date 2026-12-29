@@ -14,6 +14,7 @@ from backend.api.video_styles import active_style
 from backend.db.model_channels import get_connection_settings
 from backend.plugins import Reference, VideoRequest
 from backend.protocols.base import Connection
+from backend.services.image_requests import reference_path
 from backend.services.storage import data_dir
 from backend.services.video_tasks import schedule
 
@@ -106,9 +107,10 @@ def prepare(data, block, assets, folder, batch, style):
     for image in data.images:
         if image.id not in bound or image.id not in assets or assets[image.id]["image_path"] != image.image_path:
             raise HTTPException(409, f"{block['title']} 参考图已变化，请刷新分镜后重新确认")
-        path = (folder / image.image_path).resolve()
-        if path.parent != (folder / "images").resolve() or not path.is_file():
-            raise HTTPException(422, f"{block['title']} 参考图文件不存在")
+        try:
+            path = reference_path(folder, image.image_path, "images")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(422, f"{block['title']} 参考图文件不存在") from exc
         refs.append(Reference(kind="image", path=path))
     lines = []
     for number, audio in enumerate(data.audios, 1):

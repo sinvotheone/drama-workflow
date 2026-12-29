@@ -60,6 +60,7 @@ async function open(items: StoredAsset[], n = 1) {
     if (sequence !== openSequence) return
     channels.value = available.filter(c => c.kind === 'image' && c.protocol_id && c.models.length)
     references.value = refs
+    if (single.value) selected.value = singleReferences.value.map(item => item.id)
     if (!channel.value) channelId.value = channels.value[0]?.id
     if (!channel.value?.models.includes(model.value)) model.value = channel.value?.models[0] ?? ''
     if (!channel.value) error.value = '请先在设置中添加图片渠道，并填写模型名称。'

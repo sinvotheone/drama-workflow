@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 
 from backend.api.dependencies import DatabaseConnection
 from backend.api.images import GenerationInput, enqueue_images
+from backend.services.image_requests import reference_path
 from backend.api.videos import Generation, enqueue, resume
 from backend.services.storage import data_dir
 
@@ -79,6 +80,11 @@ def output(db, kind, row):
         raise HTTPException(404, "任务尚未完成")
     root = db.execute("SELECT storage_path FROM projects WHERE id=?", (row["project_id"],)).fetchone()[0]
     folder = data_dir(db) / root
+    if kind == "image":
+        try:
+            return reference_path(folder, row["image_path"] or "", "images")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(404, "结果文件不存在或已移动") from exc
     path = (folder / (row[kind + "_path"] or "")).resolve()
     if path.parent != (folder / (kind + "s")).resolve() or not path.is_file():
         raise HTTPException(404, "结果文件不存在或已移动")

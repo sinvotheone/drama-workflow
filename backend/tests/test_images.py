@@ -80,6 +80,21 @@ class ImageTests(unittest.TestCase):
             self.assertEqual(self.generate(n=n).status_code, 422)
         self.send.assert_not_called()
 
+    def test_images_are_saved_by_asset_type(self):
+        for kind, directory in (("character", "characters"), ("scene", "scenes"), ("prop", "props")):
+            with self.subTest(kind=kind):
+                asset = self.client.post(self.url, json={
+                    "type": kind, "name": kind, "prompt": kind,
+                }).raise_for_status().json()
+                self.send.return_value = httpx.Response(200, json={
+                    "data": [{"b64_json": b64encode(self.png).decode()}],
+                })
+                self.generate(asset_ids=[asset["id"]]).raise_for_status()
+                url = f"{self.url}/{asset['id']}"
+                version = self.client.get(url + "/images").raise_for_status().json()[0]
+                self.assertEqual(Path(version["image_path"]).parent, Path("images") / directory)
+                self.assertEqual(self.client.get(url + "/image").content, self.png)
+
     def upload_reference(self, asset=1, content=None):
         return self.client.post(
             f"{self.url}/{asset}/references", params={"name": "设定.png"},
@@ -217,8 +232,8 @@ class ImageTests(unittest.TestCase):
         self.generate().raise_for_status()
         self.assertEqual(json.loads(self.send.call_args.args[0].content)["prompt"], "新书")
         first, second = self.client.get(url + "/images").json()
-        self.assertEqual(first["image_path"], "images/书_PR-01_001.png")
-        self.assertEqual(second["image_path"], "images/书_PR-01_002.png")
+        self.assertEqual(first["image_path"], "images/props/书_PR-01_001.png")
+        self.assertEqual(second["image_path"], "images/props/书_PR-01_002.png")
         self.assertEqual(self.client.get(self.url).json()["assets"][0]["image_path"], second["image_path"])
         suffix = "/images/" + str(first["id"])
         self.assertEqual(self.client.put(self.url + "/2" + suffix).status_code, 404)
@@ -235,7 +250,8 @@ class ImageTests(unittest.TestCase):
         with connect(self.database) as db:
             db.execute("UPDATE assets SET name = '陈知年', variant = '9岁｜常态/室内', asset_code = 'CH-01-V01' WHERE id = 1")
             db.commit()
-        folder = self.folder / "images"
+        folder = self.folder / "images" / "props"
+        folder.mkdir()
         existing = folder / "陈知年_9岁_常态_室内_CH-01-V01_001.png"
         existing.write_bytes(b"original")
         self.send.return_value = self.success
@@ -247,12 +263,18 @@ class ImageTests(unittest.TestCase):
         self.send.return_value = self.success
         self.generate().raise_for_status()
         folder = self.folder / "images"
+        relative = self.client.get(self.url).json()["assets"][0]["image_path"]
+        legacy = "images/" + relative.rsplit("/", 1)[-1]
+        (self.folder / relative).rename(self.folder / legacy)
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
+            db.execute("UPDATE assets SET image_path=? WHERE id=1", (legacy,))
+            db.commit()
             db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE asset_references; ALTER TABLE model_channels DROP COLUMN max_reference_images; DROP TABLE jianying_settings; DROP TABLE image_tasks; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
         with TestClient(create_app(self.database)) as reopened:
             self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
+            self.assertEqual(reopened.get(self.url + "/1/image").content, self.png)
             self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])
 
     def test_task_cancellation_and_retry_snapshot(self):

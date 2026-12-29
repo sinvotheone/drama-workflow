@@ -146,8 +146,11 @@ def asset_image(project_id: int, asset_id: int, db: DatabaseConnection):
     """, (project_id, asset_id)).fetchone()
     if row and row["image_path"]:
         folder = data_dir(db) / row["storage_path"]
-        path = (folder / row["image_path"]).resolve()
-        if path.parent == (folder / "images").resolve() and path.is_file():
+        try:
+            path = reference_path(folder, row["image_path"], "images")
+        except (OSError, ValueError):
+            pass
+        else:
             return FileResponse(path, headers={"Cache-Control": "no-cache"})
     raise HTTPException(404, "未找到资产图片")
 
@@ -173,8 +176,10 @@ def select_image(project_id: int, asset_id: int, image_id: int, db: DatabaseConn
             raise HTTPException(404, "图片版本不存在")
         if row["status"] in ("queued", "generating"):
             raise HTTPException(409, "请等生图结束后再切换图片")
-        if not (data_dir(db) / row["storage_path"] / row["image_path"]).is_file():
-            raise HTTPException(404, "图片文件不存在")
+        try:
+            reference_path(data_dir(db) / row["storage_path"], row["image_path"], "images")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(404, "图片文件不存在") from exc
         db.execute("UPDATE assets SET image_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                    (row["image_path"], asset_id))
     return {"image_path": row["image_path"]}

@@ -45,14 +45,27 @@ MAX_REFERENCE_BYTES = 16 * 1024 * 1024
 IMAGE_MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
 
+IMAGE_FOLDERS = {"scene": "scenes", "character": "characters", "prop": "props"}
+
+
+def checked_image_directory(folder: Path, *parts: str) -> Path:
+    path = folder.joinpath(*parts)
+    if path.resolve() != folder.resolve().joinpath(*parts):
+        raise ValueError("项目图片目录异常")
+    return path
+
+
 def reference_path(folder: Path, relative: str, directory: str | None = None) -> Path:
     parts = Path(relative).parts
-    if len(parts) != 2 or parts[0] not in ("images", "references") or (directory and parts[0] != directory):
+    valid = (
+        (len(parts) == 2 and parts[0] in ("images", "references"))
+        or (len(parts) == 3 and parts[0] == "images" and parts[1] in IMAGE_FOLDERS.values())
+    )
+    if not valid or (directory and parts[0] != directory) or parts[-1] == "..":
         raise ValueError("参考图片路径无效")
-    parent = folder / parts[0]
-    path = folder / relative
-    if (parent.is_symlink() or parent.resolve().parent != folder.resolve()
-            or path.is_symlink() or path.resolve().parent != parent.resolve() or not path.is_file()):
+    parent = checked_image_directory(folder, *parts[:-1])
+    path = parent / parts[-1]
+    if path.is_symlink() or path.resolve().parent != parent.resolve() or not path.is_file():
         raise ValueError("参考图片文件不存在或不可读取")
     return path
 
@@ -133,7 +146,7 @@ def image_stem(name: str, variant: str | None, code: str) -> str:
     return f"{label}_{code}" if label else code
 
 
-def save_image(folder: Path, stem: str, version: int, content: bytes) -> str:
+def save_image(folder: Path, asset_type: str, stem: str, version: int, content: bytes) -> str:
     if len(content) > MAX_BYTES:
         raise ValueError("图片超过 32 MB")
     try:
@@ -144,8 +157,10 @@ def save_image(folder: Path, stem: str, version: int, content: bytes) -> str:
             suffix = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}[image.format]
     except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
         raise ValueError("返回的图片损坏或格式不支持") from exc
+    category = IMAGE_FOLDERS[asset_type]
+    checked_image_directory(folder, "images", category).mkdir(exist_ok=True)
     for number in count(version):
-        path = Path("images") / f"{stem}_{number:03d}.{suffix}"
+        path = Path("images", category) / f"{stem}_{number:03d}.{suffix}"
         destination = folder / path
         try:
             stream = destination.open("xb")
@@ -203,7 +218,7 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
             claimed = db.execute("""
                 UPDATE assets SET status = 'generating', updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'queued'
-                RETURNING name, variant, asset_code
+                RETURNING name, variant, asset_code, asset_type
             """, (asset_id,)).fetchone()
             if claimed is None:
                 db.execute("UPDATE image_tasks SET status='cancelled' WHERE id=?", (task,))
@@ -218,11 +233,11 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
             results = protocol.parse_response(read_response(client, request, response_limit))
             version = db.execute("SELECT count(*) + 1 FROM asset_images WHERE asset_id = ?",
                                  (asset_id,)).fetchone()[0]
-            stem = image_stem(*claimed)
+            stem = image_stem(claimed["name"], claimed["variant"], claimed["asset_code"])
             for result in results[:params.n]:
                 try:
                     content = result if isinstance(result, bytes) else download(result, client.timeout.read)
-                    paths.append(save_image(folder, stem, version + len(paths), content))
+                    paths.append(save_image(folder, claimed["asset_type"], stem, version + len(paths), content))
                 except (httpx.HTTPError, OSError, ValueError):
                     if params.n == 1:
                         raise

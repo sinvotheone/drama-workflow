@@ -34,14 +34,15 @@ class TianyueTests(unittest.TestCase):
         story = dict(name="b.md", content="## 区块1（30秒）\n【镜头1】\n场景：教室·内景·日。")
         project = self.client.post("/api/projects", json=dict(title="测试", asset=card, storyboard=story)).raise_for_status().json()
         self.folder = Path(project["storage_path"])
-        Image.new("RGB", (16, 16)).save(self.folder / "images/a.png")
+        (self.folder / "images/scenes").mkdir()
+        Image.new("RGB", (16, 16)).save(self.folder / "images/scenes/a.png")
         with connect(self.db) as db, db:
-            db.execute("UPDATE assets SET image_path='images/a.png' WHERE id=1")
+            db.execute("UPDATE assets SET image_path='images/scenes/a.png' WHERE id=1")
         channel = self.client.post("/api/settings/channels", json=dict(
             name="天悦", kind="video", base_url="https://gateway.example/v1", protocol_id="tianyue",
             models=["w"], api_key="secret")).json()
         self.payload = dict(position=0, model="w", duration=30, aspect_ratio="16:9", resolution="auto",
-                            channel_id=channel["id"], prompt="@图片1 教室", images=[dict(id=1, image_path="images/a.png")])
+                            channel_id=channel["id"], prompt="@图片1 教室", images=[dict(id=1, image_path="images/scenes/a.png")])
         self.calls = []
         self.result = {"data": {"status": "success"}}
         self.download_status = 200
