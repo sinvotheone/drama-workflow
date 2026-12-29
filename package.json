@@ -1,6 +1,6 @@
 {
   "name": "drama-studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -12,6 +12,7 @@
     "dist:win": "npm run build && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-windows-python.ps1 && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
     "highlight.js": "^11.13.0",
     "vue": "^3.5.47"
   },

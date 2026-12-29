@@ -3,6 +3,7 @@ const { spawn } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
+const { createUpdates, RELEASES } = require('./updates.cjs')
 
 const root = path.resolve(__dirname, '..')
 if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('io.github.sinvotheone.dramaworkflow')
@@ -82,7 +83,34 @@ async function openWindow() {
         shell.showItemInFolder(result.path)
         return true
       })
+      const updater = process.platform === 'win32' && app.isPackaged
+        ? require('electron-updater').autoUpdater : null
+      const updates = createUpdates(updater, app.getVersion(), async () => {
+        const response = await fetch(`${url}/api/tasks/count`, {
+          redirect: 'error', signal: AbortSignal.timeout(3000),
+        })
+        if (!response.ok) throw new Error('Task count unavailable')
+        const count = await response.json()
+        if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid task count')
+        return count
+      })
+      const updateHandlers = {
+        'updates:state': updates.state,
+        'updates:check': updates.check,
+        'updates:download': updates.download,
+        'updates:install': updates.install,
+        'updates:open-releases': () => shell.openExternal(RELEASES),
+      }
+      for (const [channel, handler] of Object.entries(updateHandlers)) {
+        ipcMain.handle(channel, event => {
+          if (event.sender !== window.webContents || !event.senderFrame ||
+              event.senderFrame !== window.webContents.mainFrame ||
+              new URL(event.senderFrame.url).origin !== url) throw new Error('Unexpected IPC sender')
+          return handler()
+        })
+      }
       window.once('closed', () => {
+        for (const channel of Object.keys(updateHandlers)) ipcMain.removeHandler(channel)
         ipcMain.removeHandler('choose-projects-dir')
         ipcMain.removeHandler('reveal-task')
       })

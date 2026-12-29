@@ -5,7 +5,7 @@ directories:
 files:
   - desktop/**/*
   - package.json
-  - "!node_modules/**"
+  - node_modules/**/*
 extraResources:
   - from: .build/python
     to: python
@@ -25,9 +25,10 @@ extraResources:
 win:
   icon: desktop/icon.ico
   target: nsis
-  artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
+  artifactName: "Drama-Workflow-Setup-${version}-${arch}.${ext}"
 nsis:
-  oneClick: true
+  oneClick: false
+  allowToChangeInstallationDirectory: true
   perMachine: false
   deleteAppDataOnUninstall: false
 publish:

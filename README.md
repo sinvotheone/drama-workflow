@@ -28,7 +28,7 @@ npm.cmd run desktop
 
 前往 [GitHub Releases](https://github.com/sinvotheone/drama-workflow/releases) 下载 Windows x64 安装程序。安装版自带 Electron 和 Python 后端，可直接启动。剪映草稿仍需用剪映专业版打开。
 
-安装版默认把用户数据保存在 `%LOCALAPPDATA%\DramaWorkflow`。开发环境的 `data/` 不会打入安装包或自动迁移。应用内自动更新尚未接入，新版本可从 Releases 下载。
+安装版默认把用户数据保存在 `%LOCALAPPDATA%\DramaWorkflow`。开发环境的 `data/` 不会打入安装包或自动迁移。可在安装版的「设置 → 应用更新」检查、下载并安装 GitHub Releases 上的新版本。
 
 维护者可在 Windows x64 上运行 `npm.cmd run dist:win` 构建安装包。构建机需要前文所列开发环境和网络连接，产物位于 `release/`。
 
