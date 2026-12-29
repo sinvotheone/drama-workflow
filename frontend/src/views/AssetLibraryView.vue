@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { projectsApi, type ProjectLibrary } from '../api/projects'
+import { MAX_IMAGES_PER_ASSET, projectsApi, validImageCount, type ProjectLibrary } from '../api/projects'
 
 import VoiceSample from '../components/projects/VoiceSample.vue'
 import AssetReferences from '../components/projects/AssetReferences.vue'
@@ -50,6 +50,11 @@ const statuses = { pending: '待生成', queued: '排队中', generating: '生�
 const busy = (asset: Asset) => asset.status === 'queued' || asset.status === 'generating'
 const active = computed(() => library.value?.assets.filter(busy).length ?? 0)
 const targets = computed(() => library.value?.assets.filter(a => checkedCodes.value.has(a.code) && !busy(a)) ?? [])
+const batchImageCount = ref<number | string>(1)
+function openBatchGeneration() {
+  const count = batchImageCount.value
+  if (targets.value.length && validImageCount(count)) generator.value?.open(targets.value, count)
+}
 const progressError = ref('')
 let timer: number | undefined
 let revision = 0
@@ -196,7 +201,16 @@ async function show(asset: Asset) {
           <button class="secondary-button" :disabled="!visibleCodes.length" @click="toggleAll">
             {{ allChecked ? '取消全选' : '全选' }}{{ filter !== 'all' || search.trim() ? '当前结果' : '' }}
           </button>
-          <button class="generate" :disabled="!targets.length" @click="generator?.open(targets)">开始生图</button>
+          <div class="batch-generation">
+            <button class="generate" :disabled="!targets.length || !validImageCount(batchImageCount)"
+              @click="openBatchGeneration">开始生图</button>
+            <label class="batch-count">
+              每项生成
+              <input v-model.number="batchImageCount" type="number" min="1" :max="MAX_IMAGES_PER_ASSET"
+                step="1" required aria-label="每项资产生成张数" title="输入 1–10 的整数">
+              张
+            </label>
+          </div>
         </div>
       </div>
       <p v-if="library.asset_error" role="alert">资产卡解析失败，可手动新建资产。{{ library.asset_error }}</p>
@@ -297,6 +311,12 @@ async function show(asset: Asset) {
 .toolbar, .filters, .batch, .actions, h2, h3, .name, .more { display: flex; align-items: center; gap: 10px; }
 .batch { justify-content: space-between; flex-wrap: wrap; }
 .actions { flex-wrap: wrap; margin-left: auto; }
+.actions { align-items: flex-start; }
+.actions > .stats { line-height: 39px; }
+.batch-generation { display: grid; gap: 7px; }
+.batch-count { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--dim); }
+.batch-count input { width: 52px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.batch-count input:invalid { border-color: #ae3434; }
 .card { display: flex; flex-direction: column; isolation: isolate; position: relative; min-width: 0; }
 .check {
   position: absolute; top: 18px; right: 18px; z-index: 1; display: grid; place-items: center;

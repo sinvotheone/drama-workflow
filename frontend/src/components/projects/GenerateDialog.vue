@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { modelChannelsApi, type ModelChannel } from '../../api/modelChannels'
-import { projectsApi, referenceUrl, type AssetReference, type StoredAsset } from '../../api/projects'
+import { MAX_IMAGES_PER_ASSET, projectsApi, referenceUrl, validImageCount, type AssetReference, type StoredAsset } from '../../api/projects'
 
 const props = defineProps<{ projectId: number }>()
 const emit = defineEmits<{ queued: [assets: StoredAsset[]] }>()
@@ -14,6 +14,8 @@ const resolution = ref('2K')
 const ratio = ref('16:9')
 const ratios = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '9:21', '3.06:1']
 const targets = ref<StoredAsset[]>([])
+const imageCount = ref<number | string>(1)
+const totalImages = computed(() => validImageCount(imageCount.value) ? targets.value.length * imageCount.value : 0)
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -43,9 +45,10 @@ const selection = computed<Record<number, number[]>>(() => {
 const overLimit = computed(() => targets.value.filter(item => (selection.value[item.id]?.length ?? 0) > cap.value))
 let openSequence = 0
 
-async function open(items: StoredAsset[]) {
+async function open(items: StoredAsset[], n = 1) {
   const sequence = ++openSequence
   targets.value = items
+  imageCount.value = n
   references.value = []
   selected.value = []
   useBatchReferences.value = true
@@ -70,12 +73,13 @@ async function open(items: StoredAsset[]) {
 }
 
 async function submit() {
-  if (loading.value || saving.value || !channel.value || !model.value || overLimit.value.length) return
+  const n = imageCount.value
+  if (loading.value || saving.value || !channel.value || !model.value || overLimit.value.length || !validImageCount(n)) return
   saving.value = true
   error.value = ''
   try {
     await projectsApi.generate(props.projectId, {
-      channel_id: channel.value.id, model: model.value, aspect_ratio: ratio.value,
+      channel_id: channel.value.id, model: model.value, aspect_ratio: ratio.value, n,
       resolution: resolution.value, asset_ids: targets.value.map(item => item.id),
       asset_references: selection.value,
     })
@@ -95,7 +99,7 @@ defineExpose({ open })
     <form @submit.prevent="submit">
       <h2 id="generation-title">生成资产图片</h2>
       <p>{{ targets.length === 1 ? targets[0]?.name + ' · ' + targets[0]?.code : '已选 ' + targets.length + ' 项资产' }}
-        · 每项生成 1 张，按渠道计费</p>
+        · 按渠道计费</p>
       <p>并发数量沿用设置中的「图片生成」。</p>
       <p>可以切换页面。退出应用会中断队列，重启后不会自动重试。</p>
       <p v-if="targets.some(item => item.image_path)">生成成功后将显示新图，原图文件仍保留。</p>
@@ -109,7 +113,13 @@ defineExpose({ open })
         <label>模型<select v-model="model"><option v-for="m in channel.models" :key="m">{{ m }}</option></select></label>
         <label>画面比例<select v-model="ratio"><option v-for="r in ratios" :key="r">{{ r }}</option></select></label>
         <label>分辨率<select v-model="resolution"><option>1K</option><option>2K</option><option>4K</option></select></label>
+        <label>每项资产生成张数
+          <input v-model.number="imageCount" type="number" min="1" :max="MAX_IMAGES_PER_ASSET" step="1" required :disabled="saving">
+        </label>
       </div>
+      <p v-if="!loading && channel && validImageCount(imageCount) && imageCount > 1">
+        本批次请求生成 {{ totalImages }} 张。所选渠道和模型需支持单次返回多张图片。
+      </p>
       <section v-if="!loading && cap" class="reference-picker" aria-label="本次生成的参考图">
         <template v-if="single">
           <p>参考图已选 {{ selected.length }} / {{ cap }} 张。留空即可文生图。</p>
@@ -138,8 +148,8 @@ defineExpose({ open })
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="form-actions">
         <button type="button" class="secondary-button" :disabled="saving" @click="dialog?.close()">取消</button>
-        <button class="primary-button" :disabled="loading || saving || !channel || !model || !!overLimit.length">
-          {{ saving ? '提交中…' : '确认生成 ' + targets.length + ' 张' }}
+        <button class="primary-button" :disabled="loading || saving || !channel || !model || !!overLimit.length || !totalImages">
+          {{ saving ? '提交中…' : totalImages ? '确认生成 ' + totalImages + ' 张' : '确认生成' }}
         </button>
       </div>
     </form>
@@ -156,7 +166,7 @@ p { color: var(--dim); font-size: 14px; }
 [role=alert] { color: #b33030; }
 .fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 22px 0; }
 label { display: grid; gap: 7px; font-size: 14px; }
-select { min-width: 0; padding: 10px; background: white; color: inherit; border: 1px solid var(--border); border-radius: 9px; }
+select, input[type=number] { min-width: 0; padding: 10px; background: white; color: inherit; border: 1px solid var(--border); border-radius: 9px; }
 .reference-picker { margin: 16px 0; }
 .reference-options { display: grid; gap: 6px; margin-top: 8px; max-height: 200px; overflow: auto; }
 .reference-option { display: flex; align-items: center; gap: 10px; text-align: left; }

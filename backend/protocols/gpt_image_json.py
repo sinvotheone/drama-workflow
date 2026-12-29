@@ -34,7 +34,7 @@ class GPTImageJsonProtocol(ImageProtocol):
         payload = {
             "model": params.model,
             "prompt": params.prompt,
-            "n": 1,
+            "n": params.n,
             "size": SIZES.get(params.aspect_ratio, SIZES["16:9"])[tier],
         }
         if params.reference_images:
@@ -45,15 +45,28 @@ class GPTImageJsonProtocol(ImageProtocol):
         headers = {"Authorization": f"Bearer {connection.api_key}"} if connection.api_key else {}
         return httpx.Request("POST", url, headers=headers, json=payload)
 
-    def parse_response(self, response: httpx.Response) -> bytes | str:
+    def parse_response(self, response: httpx.Response) -> tuple[bytes | str, ...]:
+        results: list[bytes | str] = []
         try:
-            item = response.json()["data"][0]
-            encoded = item.get("b64_json")
-            if isinstance(encoded, str) and encoded:
-                return b64decode(encoded.split(",", 1)[-1], validate=True)
-            url = item.get("url")
-            if isinstance(url, str) and url:
-                return url
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            pass
-        raise ValueError("渠道未返回有效的图片数据，请检查模型和协议")
+            items = response.json()["data"]
+        except (ValueError, KeyError, TypeError):
+            items = None
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                encoded = item.get("b64_json")
+                if isinstance(encoded, str) and encoded:
+                    try:
+                        content = b64decode(encoded.split(",", 1)[-1], validate=True)
+                    except ValueError:
+                        content = b""
+                    if content:
+                        results.append(content)
+                        continue
+                url = item.get("url")
+                if isinstance(url, str) and url:
+                    results.append(url)
+        if not results:
+            raise ValueError("渠道未返回有效的图片数据，请检查模型和协议")
+        return tuple(results)

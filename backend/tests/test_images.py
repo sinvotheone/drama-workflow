@@ -44,6 +44,42 @@ class ImageTests(unittest.TestCase):
     def generate(self, **changes):
         return self.client.post(self.url + "/generate", json=self.options | changes)
 
+    def test_batch_uses_one_request_per_asset_and_saves_every_image(self):
+        red = BytesIO()
+        Image.new("RGB", (8, 8), "red").save(red, "PNG")
+        expected = [self.png, red.getvalue(), self.png, red.getvalue()]
+        self.send.side_effect = lambda _: httpx.Response(200, json={
+            "data": [{"b64_json": b64encode(content).decode()} for content in expected],
+        })
+        self.assertEqual(self.generate(asset_ids=[1, 2], n=4).json(), {"queued": 2})
+        self.assertEqual(self.send.call_count, 2)
+        self.assertTrue(all(json.loads(call.args[0].content)["n"] == 4 for call in self.send.call_args_list))
+        for asset_id in (1, 2):
+            versions = self.client.get(f"{self.url}/{asset_id}/images").raise_for_status().json()
+            self.assertEqual([(self.folder / item["image_path"]).read_bytes() for item in versions], expected)
+            self.assertEqual(self.client.get(f"{self.url}/{asset_id}/image").content, expected[-1])
+
+    def test_incomplete_response_keeps_images_and_retry_uses_same_n(self):
+        self.send.side_effect = [
+            httpx.Response(200, json={"data": [{"b64_json": "YWJj"}, {"url": "https://cdn.example.org/image"}]}),
+            httpx.Response(200, content=self.png),
+            httpx.Response(429),
+        ]
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("8.8.8.8", 443))]):
+            self.generate(n=2).raise_for_status()
+        asset = self.client.get(self.url).json()["assets"][0]
+        self.assertEqual(asset["status"], "failed")
+        self.assertIn("仅保存 1 张", asset["generation_error"])
+        self.assertEqual(len(self.client.get(self.url + "/1/images").json()), 1)
+        self.assertEqual(self.send.call_count, 2)
+        self.client.post("/api/tasks/image/1/retry").raise_for_status()
+        self.assertEqual(json.loads(self.send.call_args.args[0].content)["n"], 2)
+
+    def test_invalid_image_count_is_rejected(self):
+        for n in (0, 11, 1.5, True, "4"):
+            self.assertEqual(self.generate(n=n).status_code, 422)
+        self.send.assert_not_called()
+
     def upload_reference(self, asset=1, content=None):
         return self.client.post(
             f"{self.url}/{asset}/references", params={"name": "设定.png"},

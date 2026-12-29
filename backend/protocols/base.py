@@ -18,6 +18,7 @@ class ImageParams:
     aspect_ratio: str = "16:9"
     resolution: str = "2K"
     reference_images: tuple[tuple[str, bytes], ...] = field(default=(), repr=False)
+    n: int = 1
 
 
 class ImageProtocol(ABC):
@@ -29,6 +30,6 @@ class ImageProtocol(ABC):
         ...
 
     @abstractmethod
-    def parse_response(self, response: httpx.Response) -> bytes | str:
-        """Return decoded image bytes or the provider's download URL."""
+    def parse_response(self, response: httpx.Response) -> tuple[bytes | str, ...]:
+        """Return image bytes or download URLs in response order."""
         ...

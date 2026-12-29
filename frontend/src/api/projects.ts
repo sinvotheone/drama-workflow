@@ -44,11 +44,18 @@ export type ProjectLibrary = Omit<AssetPreview, 'assets'> & {
 
 export interface GenerationOptions {
   channel_id: number
+  n?: number
   model: string
   resolution: string
   aspect_ratio: string
   asset_ids: number[]
   asset_references?: Record<number, number[]>
+}
+
+// Keep in sync with GenerationInput.n.
+export const MAX_IMAGES_PER_ASSET = 10
+export function validImageCount(value: number | string): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_IMAGES_PER_ASSET
 }
 
 export interface AssetReference {

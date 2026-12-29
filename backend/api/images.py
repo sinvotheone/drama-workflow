@@ -27,6 +27,7 @@ class GenerationInput(BaseModel):
     channel_id: int
     concurrency: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY, strict=True)
     model: str
+    n: int = Field(default=1, ge=1, le=10, strict=True)
     aspect_ratio: str = "16:9"
     resolution: Literal["1K", "2K", "4K"] = "2K"
     references: list[ImageReference] = Field(default_factory=list, max_length=4)
@@ -109,7 +110,7 @@ def enqueue_images(project_id, options, db, request, tasks, retry=None):
             if total > MAX_REFERENCE_BYTES:
                 raise HTTPException(422, "单次请求的参考图片总大小不能超过 16 MB")
             prompt = json.loads(retry["snapshot"])["prompt"] if retry else row["prompt"]
-            params = ImageParams(options.model, prompt, options.aspect_ratio, options.resolution)
+            params = ImageParams(options.model, prompt, options.aspect_ratio, options.resolution, n=options.n)
             snapshot = options.model_dump(exclude={"asset_ids", "concurrency", "asset_references"}) | {
                 "prompt": prompt, "asset_references": {row["id"]: selected} if selected else {},
             }

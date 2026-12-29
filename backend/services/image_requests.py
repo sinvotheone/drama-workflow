@@ -40,6 +40,7 @@ def build_image_request(db: sqlite3.Connection, channel_id: int, params: ImagePa
 _image_write = Lock()
 MAX_CONCURRENCY = 128
 MAX_BYTES = 32 * 1024 * 1024
+MAX_IMAGE_RESPONSE_BYTES = 128 * 1024 * 1024
 MAX_REFERENCE_BYTES = 16 * 1024 * 1024
 IMAGE_MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
@@ -207,16 +208,26 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
             if claimed is None:
                 db.execute("UPDATE image_tasks SET status='cancelled' WHERE id=?", (task,))
                 return
-        path = error = None
+        paths: list[str] = []
+        error = None
         try:
             if refs:
                 params = replace(params, reference_images=read_references(folder, refs))
             request = protocol.build_request(connection, params)
-            result = protocol.parse_response(read_response(client, request, MAX_BYTES * 2))
-            content = result if isinstance(result, bytes) else download(result, client.timeout.read)
+            response_limit = min(MAX_BYTES * 2 * params.n, MAX_IMAGE_RESPONSE_BYTES)
+            results = protocol.parse_response(read_response(client, request, response_limit))
             version = db.execute("SELECT count(*) + 1 FROM asset_images WHERE asset_id = ?",
                                  (asset_id,)).fetchone()[0]
-            path = save_image(folder, image_stem(*claimed), version, content)
+            stem = image_stem(*claimed)
+            for result in results[:params.n]:
+                try:
+                    content = result if isinstance(result, bytes) else download(result, client.timeout.read)
+                    paths.append(save_image(folder, stem, version + len(paths), content))
+                except (httpx.HTTPError, OSError, ValueError):
+                    if params.n == 1:
+                        raise
+            if len(paths) < params.n:
+                error = f"请求生成 {params.n} 张，仅保存 {len(paths)} 张。请核对渠道响应和计费记录后再重试"
         except httpx.HTTPStatusError as exc:
             error = f"渠道或图片下载请求失败（HTTP {exc.response.status_code}）"
         except httpx.TimeoutException:
@@ -229,12 +240,12 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
             error = str(exc) if type(exc) is ValueError else "图片响应无效"
         except Exception:
             error = "图片处理失败，请检查渠道配置和响应格式"
+        path = paths[-1] if paths else None
         with _image_write, db:
             db.execute("UPDATE image_tasks SET status=?,error=?,image_path=? WHERE id=?",
                        ("failed" if error else "completed", error, path, task))
-            if path:
-                db.execute("INSERT INTO asset_images (asset_id, image_path, prompt) VALUES (?, ?, ?)",
-                           (asset_id, path, params.prompt))
+            db.executemany("INSERT INTO asset_images (asset_id, image_path, prompt) VALUES (?, ?, ?)",
+                           [(asset_id, image, params.prompt) for image in paths])
             db.execute("""
                 UPDATE assets SET status = ?, generation_error = ?, image_path = COALESCE(?, image_path),
                                   updated_at = CURRENT_TIMESTAMP WHERE id = ?
