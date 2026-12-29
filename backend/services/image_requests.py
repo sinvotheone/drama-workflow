@@ -4,6 +4,7 @@ import re
 import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from io import BytesIO
 from itertools import count
 from pathlib import Path
@@ -39,6 +40,38 @@ def build_image_request(db: sqlite3.Connection, channel_id: int, params: ImagePa
 _image_write = Lock()
 MAX_CONCURRENCY = 128
 MAX_BYTES = 32 * 1024 * 1024
+MAX_REFERENCE_BYTES = 16 * 1024 * 1024
+IMAGE_MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
+
+
+def reference_path(folder: Path, relative: str) -> Path:
+    path = (folder / relative).resolve()
+    if path.parent != (folder / "images").resolve() or not path.is_file():
+        raise ValueError("参考图片文件不存在或不可读取")
+    return path
+
+
+def read_references(folder: Path, paths: tuple[str, ...]) -> tuple[tuple[str, bytes], ...]:
+    remaining = MAX_REFERENCE_BYTES
+    result = []
+    for relative in paths:
+        try:
+            with reference_path(folder, relative).open("rb") as stream:
+                content = stream.read(remaining + 1)
+        except OSError as exc:
+            raise ValueError("参考图片文件不存在或不可读取") from exc
+        if len(content) > remaining:
+            raise ValueError("参考图片总大小不能超过 16 MB")
+        remaining -= len(content)
+        try:
+            with Image.open(BytesIO(content), formats=tuple(IMAGE_MIME)) as image:
+                if image.width * image.height > 32_000_000:
+                    raise ValueError("参考图片尺寸过大")
+                image.verify()
+                result.append((IMAGE_MIME[image.format], content))
+        except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
+            raise ValueError("参考图片损坏或格式不支持") from exc
+    return tuple(result)
 
 
 def read_response(client: httpx.Client, request: httpx.Request, limit: int) -> httpx.Response:
@@ -138,7 +171,7 @@ class ChannelQueue:
 
 
 async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
-                         jobs: list[tuple[int, int, ImageParams]], queue: ChannelQueue, concurrency: int, timeout: int):
+                         jobs: list[tuple[int, int, ImageParams, tuple[str, ...]]], queue: ChannelQueue, concurrency: int, timeout: int):
     async with queue.condition:
         queue.limit = concurrency
         queue.condition.notify_all()
@@ -147,11 +180,11 @@ async def generate_batch(database: Path, folder: Path, protocol: ImageProtocol, 
     with (ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="image") as executor,
           httpx.Client(timeout=timeout, trust_env=False, limits=limits) as client):
         await asyncio.gather(*(queue.run(executor, generate_one, database, folder, protocol, connection,
-                                         client, task, asset_id, params) for task, asset_id, params in jobs))
+                                         client, task, asset_id, params, refs) for task, asset_id, params, refs in jobs))
 
 
 def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connection: Connection,
-                 client: httpx.Client, task: int, asset_id: int, params: ImageParams):
+                 client: httpx.Client, task: int, asset_id: int, params: ImageParams, refs: tuple[str, ...]):
     with connect(database) as db:
         with _image_write, db:
             if not db.execute("UPDATE image_tasks SET status='generating' WHERE id=? AND status='queued'",
@@ -167,6 +200,8 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
                 return
         path = error = None
         try:
+            if refs:
+                params = replace(params, reference_images=read_references(folder, refs))
             request = protocol.build_request(connection, params)
             result = protocol.parse_response(read_response(client, request, MAX_BYTES * 2))
             content = result if isinstance(result, bytes) else download(result, client.timeout.read)

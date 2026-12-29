@@ -283,7 +283,7 @@ async function show(asset: Asset) {
         </template>
       </template>
     </dialog>
-    <GenerateDialog ref="generator" :project-id="projectId" @queued="queued" />
+    <GenerateDialog ref="generator" :project-id="projectId" :assets="library?.assets ?? []" @queued="queued" />
   </div>
 </template>
 

@@ -48,6 +48,7 @@ export interface GenerationOptions {
   resolution: string
   aspect_ratio: string
   asset_ids: number[]
+  references?: { id: number; image_path: string }[]
 }
 
 type Progress = Pick<StoredAsset, 'id' | 'status' | 'image_path' | 'generation_error'>

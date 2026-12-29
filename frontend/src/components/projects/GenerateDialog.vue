@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { modelChannelsApi, type ModelChannel } from '../../api/modelChannels'
 import { projectsApi, type StoredAsset } from '../../api/projects'
 
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{ projectId: number; assets: StoredAsset[] }>()
 const emit = defineEmits<{ queued: [assets: StoredAsset[]] }>()
 const dialog = ref<HTMLDialogElement>()
 const channels = ref<ModelChannel[]>([])
@@ -17,9 +17,29 @@ const targets = ref<StoredAsset[]>([])
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const references = ref<{ id: number; image_path: string; label: string }[]>([])
+const referenceSearch = ref('')
+const canReference = computed(() => channel.value?.protocol_id === 'gpt_image_json')
+const referenceOptions = computed(() => {
+  const query = referenceSearch.value.trim().toLowerCase()
+  return props.assets.filter(asset => asset.image_path &&
+    [asset.name, asset.variant, asset.code].some(value => value?.toLowerCase().includes(query)))
+})
+const referenceLabel = (asset: StoredAsset) => [asset.name, asset.variant, asset.code].filter(Boolean).join(' · ')
+
+function toggleReference(asset: StoredAsset) {
+  if (saving.value || !asset.image_path) return
+  const index = references.value.findIndex(item => item.id === asset.id)
+  if (index >= 0) references.value.splice(index, 1)
+  else if (references.value.length < 4) {
+    references.value.push({ id: asset.id, image_path: asset.image_path, label: referenceLabel(asset) })
+  }
+}
 
 async function open(items: StoredAsset[]) {
   targets.value = items
+  references.value = []
+  referenceSearch.value = ''
   error.value = ''
   loading.value = true
   dialog.value?.showModal()
@@ -44,6 +64,7 @@ async function submit() {
     await projectsApi.generate(props.projectId, {
       channel_id: channel.value.id, model: model.value, aspect_ratio: ratio.value,
       resolution: resolution.value, asset_ids: targets.value.map(item => item.id),
+      references: canReference.value ? references.value.map(({ id, image_path }) => ({ id, image_path })) : [],
     })
     emit('queued', targets.value)
     dialog.value?.close()
@@ -76,6 +97,29 @@ defineExpose({ open })
         <label>画面比例<select v-model="ratio"><option v-for="r in ratios" :key="r">{{ r }}</option></select></label>
         <label>分辨率<select v-model="resolution"><option>1K</option><option>2K</option><option>4K</option></select></label>
       </div>
+      <details v-if="!loading && canReference" class="reference-picker">
+        <summary>参考图（可选，已选 {{ references.length }} / 4）</summary>
+        <p>选用当前项目资产的图片，每批最多 4 张，总计不超过 16 MB。当前批次的每项资产都会使用这些参考图。</p>
+        <div v-if="references.length" class="selected-references">
+          <button v-for="item in references" :key="item.id" type="button" class="secondary-button"
+            :disabled="saving" :aria-label="'移除参考图 ' + item.label"
+            @click="references = references.filter(ref => ref.id !== item.id)">
+            {{ item.label }} ×
+          </button>
+        </div>
+        <input v-model="referenceSearch" type="search" aria-label="搜索参考图" placeholder="按资产名称或编号搜索">
+        <p v-if="!referenceOptions.length">没有符合条件的资产图片。</p>
+        <div v-else class="reference-options">
+          <button v-for="item in referenceOptions" :key="item.id" type="button" class="secondary-button reference-option"
+            :aria-pressed="references.some(ref => ref.id === item.id)"
+            :disabled="saving || (references.length >= 4 && !references.some(ref => ref.id === item.id))"
+            @click="toggleReference(item)">
+            <img :src="'/api/projects/' + projectId + '/assets/' + item.id + '/image?v=' + encodeURIComponent(item.image_path ?? '')"
+              alt="" loading="lazy">
+            <span>{{ referenceLabel(item) }}</span>
+          </button>
+        </div>
+      </details>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="form-actions">
         <button type="button" class="secondary-button" :disabled="saving" @click="dialog?.close()">取消</button>
@@ -98,4 +142,12 @@ p { color: var(--dim); font-size: 14px; }
 .fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 22px 0; }
 label { display: grid; gap: 7px; font-size: 14px; }
 select { min-width: 0; padding: 10px; background: white; color: inherit; border: 1px solid var(--border); border-radius: 9px; }
+.reference-picker { margin: 16px 0; }
+.reference-picker summary { cursor: pointer; }
+.reference-picker input { width: 100%; }
+.selected-references { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.reference-options { display: grid; gap: 6px; margin-top: 8px; max-height: 200px; overflow: auto; }
+.reference-option { display: flex; align-items: center; gap: 10px; text-align: left; }
+.reference-option[aria-pressed=true] { border-color: var(--blue); background: #f0efff; }
+.reference-option img { width: 44px; height: 44px; border-radius: 5px; object-fit: cover; }
 </style>

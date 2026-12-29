@@ -8,10 +8,17 @@ from pydantic import BaseModel, Field
 from backend.api.dependencies import DatabaseConnection
 from backend.protocols.base import ImageParams
 from backend.protocols.gpt_image_json import SIZES
-from backend.services.image_requests import MAX_CONCURRENCY, ChannelQueue, generate_batch, image_channel
+from backend.services.image_requests import (
+    MAX_CONCURRENCY, MAX_REFERENCE_BYTES, ChannelQueue, generate_batch, image_channel, reference_path,
+)
 from backend.services.storage import data_dir
 
 router = APIRouter(prefix="/api/projects/{project_id}/assets")
+
+
+class ImageReference(BaseModel):
+    id: int = Field(gt=0)
+    image_path: str = Field(min_length=1, max_length=512)
 
 
 class GenerationInput(BaseModel):
@@ -21,6 +28,7 @@ class GenerationInput(BaseModel):
     model: str
     aspect_ratio: str = "16:9"
     resolution: Literal["1K", "2K", "4K"] = "2K"
+    references: list[ImageReference] = Field(default_factory=list, max_length=4)
 
 
 @router.post("/generate", status_code=202)
@@ -62,6 +70,26 @@ def enqueue_images(project_id, options, db, request, tasks, retry=None):
                 raise HTTPException(409, "该资产已有更新的任务")
             if retry["base_url"] != connection.base_url or retry["protocol_id"] != protocol.id:
                 raise HTTPException(409, "原渠道地址或协议已变更")
+        # Pin the exact file selected for each reference, including on retry.
+        refs = tuple(dict.fromkeys((ref.id, ref.image_path) for ref in options.references))
+        total = 0
+        for asset_id, relative in refs:
+            owned = db.execute("""
+                SELECT 1 FROM assets a WHERE a.project_id=? AND a.id=? AND (
+                    a.image_path=? OR EXISTS (
+                        SELECT 1 FROM asset_images i WHERE i.asset_id=a.id AND i.image_path=?
+                    )
+                )
+            """, (project_id, asset_id, relative, relative)).fetchone()
+            if not owned:
+                raise HTTPException(422, "参考图片不属于当前项目或版本不存在")
+            try:
+                total += reference_path(folder, relative).stat().st_size
+            except (OSError, ValueError) as exc:
+                raise HTTPException(422, "参考图片文件不存在或不可读取") from exc
+            if total > MAX_REFERENCE_BYTES:
+                raise HTTPException(422, "参考图片总大小不能超过 16 MB")
+        reference_paths = tuple(relative for _, relative in refs)
         jobs = []
         for row in rows:
             prompt = json.loads(retry["snapshot"])["prompt"] if retry else row["prompt"]
@@ -72,7 +100,7 @@ def enqueue_images(project_id, options, db, request, tasks, retry=None):
                 VALUES(?,?,?,?,?,?,'queued')
             """, (row["id"], options.channel_id, protocol.id, connection.base_url, options.model,
                   json.dumps(snapshot, ensure_ascii=False))).lastrowid
-            jobs.append((task_id, row["id"], params))
+            jobs.append((task_id, row["id"], params, reference_paths))
         db.executemany("""
             UPDATE assets SET status = 'queued', generation_error = NULL, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?

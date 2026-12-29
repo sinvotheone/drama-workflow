@@ -44,6 +44,37 @@ class ImageTests(unittest.TestCase):
     def generate(self, **changes):
         return self.client.post(self.url + "/generate", json=self.options | changes)
 
+    def test_reference_images_are_sent_in_order_and_pinned_for_retry(self):
+        self.send.return_value = self.success
+        self.generate(asset_ids=[1, 2], concurrency=1).raise_for_status()
+        assets = self.client.get(self.url).json()["assets"]
+        refs = [{"id": item["id"], "image_path": item["image_path"]} for item in reversed(assets)]
+        first = BytesIO()
+        Image.new("RGB", (8, 8), "red").save(first, "PNG")
+        (self.folder / refs[0]["image_path"]).write_bytes(first.getvalue())
+        expected = ["data:image/png;base64," + b64encode(data).decode() for data in (first.getvalue(), self.png)]
+        self.send.return_value = httpx.Response(429)
+        self.generate(references=refs).raise_for_status()
+        self.assertEqual(json.loads(self.send.call_args.args[0].content)["image"], expected)
+        snapshot = self.client.get("/api/tasks/image/3").raise_for_status().json()["snapshot"]
+        self.assertEqual(snapshot["references"], refs)
+        self.assertNotIn("base64", json.dumps(snapshot))
+
+        self.send.return_value = self.success
+        self.generate(asset_ids=[2]).raise_for_status()
+        self.client.post("/api/tasks/image/3/retry").raise_for_status()
+        self.assertEqual(json.loads(self.send.call_args.args[0].content)["image"], expected)
+
+    def test_rejects_invalid_reference_before_queueing(self):
+        self.send.return_value = self.success
+        self.generate().raise_for_status()
+        relative = self.client.get(self.url).json()["assets"][0]["image_path"]
+        for ref in ({"id": 3, "image_path": relative}, {"id": 1, "image_path": "documents/assets.md"}):
+            self.assertEqual(self.generate(references=[ref]).status_code, 422)
+        (self.folder / relative).unlink()
+        self.assertEqual(self.generate(references=[{"id": 1, "image_path": relative}]).status_code, 422)
+        self.assertEqual(self.send.call_count, 1)
+
     def test_manual_asset_in_batch(self):
         asset = self.client.post(self.url, json=dict(type="character", name="学员", variant="群像",
                                                      prompt="校园合影")).raise_for_status().json()
