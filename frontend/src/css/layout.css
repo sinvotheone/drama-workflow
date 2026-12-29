@@ -1,3 +1,5 @@
+:root { --topbar-height: 69px; }
+
 .topbar {
   position: sticky;
   z-index: 1;
@@ -7,7 +9,7 @@
 }
 
 .topbar-inner {
-  min-height: 68px;
+  min-height: calc(var(--topbar-height) - 1px);
   padding: 0 var(--page-gutter);
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -95,7 +97,7 @@
 .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #a7a7a7; }
 .connection[data-state="ready"] .connection-dot { background: #616161; }
 .connection[data-state="offline"] .connection-dot { background: transparent; border: 1px solid #888888; }
-.project-page { min-height: calc(100dvh - 69px); }
+.project-page { min-height: calc(100dvh - var(--topbar-height)); }
 
 @media (max-width: 510px) {
   .topbar-inner { gap: 8px; }

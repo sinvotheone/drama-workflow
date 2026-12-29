@@ -329,7 +329,16 @@ async function show(asset: Asset) {
 }
 h2, h3 { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
 .stats { font-size: 13px; color: var(--dim); }
-.toolbar { margin: 26px 0; flex-wrap: wrap; gap: 18px; }
+.toolbar {
+  position: sticky;
+  top: var(--topbar-height);
+  z-index: 1;
+  margin: 14px 0;
+  padding: 12px 0;
+  background: #f3f5fa;
+  flex-wrap: wrap;
+  gap: 18px;
+}
 h2 { font-size: 20px; flex-wrap: wrap; }
 small { border-radius: 7px; font-size: 12px; padding: 3px 8px; background: #e5e8f4; color: var(--dim); }
 h2 small { color: var(--blue); background: #e7e6ff; }
