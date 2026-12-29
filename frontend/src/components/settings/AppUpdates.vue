@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import DOMPurify from 'dompurify'
 
 type Phase = 'unsupported' | 'idle' | 'checking' | 'current' | 'error' | 'available'
   | 'downloading' | 'ready' | 'installing'
@@ -26,6 +27,12 @@ declare global {
 const releases = 'https://github.com/sinvotheone/drama-workflow/releases'
 const bridge = window.appUpdates
 const status = ref<UpdateState>()
+const notesHtml = computed(() => DOMPurify.sanitize(status.value?.notes ?? '', {
+  ALLOWED_TAGS: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'ul', 'ol', 'li', 'strong', 'b', 'em', 'i', 'code', 'pre', 'blockquote', 'br', 'hr'],
+  ALLOWED_ATTR: [],
+  ALLOW_ARIA_ATTR: false,
+  ALLOW_DATA_ATTR: false,
+}))
 const error = ref('')
 const busy = ref(false)
 let timer: number | undefined
@@ -72,12 +79,12 @@ onUnmounted(() => window.clearInterval(timer))
         <p role="status">正在下载 v{{ status.version }} · {{ Math.round(status.progress ?? 0) }}%</p>
         <progress :value="status.progress ?? 0" max="100" aria-label="更新下载进度"></progress>
       </template>
-      <p v-else-if="status.phase === 'ready'" role="status">v{{ status.version }} 已下载，重启应用即可安装。</p>
+      <p v-else-if="status.phase === 'ready'" role="status">v{{ status.version }} 已下载。安装时应用会暂时关闭，完成后会自动打开。</p>
       <p v-else-if="status.phase === 'installing'" role="status">正在重启并安装更新…</p>
       <p v-else-if="status.phase === 'idle'">从 GitHub Releases 检查并下载最新稳定版。</p>
-      <details v-if="status?.notes">
+      <details v-if="notesHtml">
         <summary>更新说明</summary>
-        <p class="update-notes">{{ status.notes }}</p>
+        <div class="update-notes" v-html="notesHtml"></div>
       </details>
       <p v-if="error || status?.message" class="feedback error" role="alert">{{ error || status?.message }}</p>
       <div class="form-actions">
@@ -100,5 +107,7 @@ onUnmounted(() => window.clearInterval(timer))
 .update-panel { margin-bottom: 20px; }
 .update-panel .panel-form { padding-top: 0; }
 .update-panel progress { width: 100%; }
-.update-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-notes { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+.update-notes :deep(ul), .update-notes :deep(ol) { padding-inline-start: 1.5em; }
+.update-notes :deep(pre) { white-space: pre-wrap; }
 </style>
