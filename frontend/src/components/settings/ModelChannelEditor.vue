@@ -20,6 +20,7 @@ const draft = reactive<ChannelDraft>({
   base_url: props.channel?.base_url ?? '',
   models: [...(props.channel?.models ?? [])],
   api_key: '',
+  max_reference_images: props.channel?.max_reference_images ?? 4,
 })
 
 const available = computed(() => props.protocols[draft.kind])
@@ -175,6 +176,11 @@ function cancel() {
         <label class="field">
           <span>Base URL</span>
           <input ref="urlInput" v-model.trim="draft.base_url" type="url" placeholder="https://api.example.com/v1" required>
+        </label>
+        <label v-if="draft.kind === 'image'" class="field">
+          <span>单次生图参考图上限</span>
+          <input v-model.number="draft.max_reference_images" type="number" min="0" max="128" step="1" required>
+          <small>按渠道实际支持的张数填写。填 0 禁用参考图。</small>
         </label>
         <p v-if="draft.protocol_id === 'tianyue' && draft.kind === 'video'">
           填写天悦视频网关地址，建议使用 HTTPS。公开目录不验证网关密钥。参考图片将上传至 imageproxy.zhongzhuan.chat。

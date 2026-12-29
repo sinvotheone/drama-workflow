@@ -1,8 +1,12 @@
 export async function request<T>(path: string, method = 'GET', data?: object): Promise<T> {
+  return requestBody<T>(path, method, data ? JSON.stringify(data) : undefined, data ? 'application/json' : undefined)
+}
+
+export async function requestBody<T>(path: string, method: string, body?: BodyInit, contentType?: string): Promise<T> {
   const response = await fetch('/api' + path, {
     method,
-    headers: data ? { 'Content-Type': 'application/json' } : undefined,
-    body: data ? JSON.stringify(data) : undefined,
+    headers: contentType ? { 'Content-Type': contentType } : undefined,
+    body,
   })
   if (response.status === 204) return undefined as T
   const payload = await response.json().catch(() => null)

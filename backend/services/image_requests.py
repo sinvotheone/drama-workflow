@@ -44,11 +44,27 @@ MAX_REFERENCE_BYTES = 16 * 1024 * 1024
 IMAGE_MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
 
-def reference_path(folder: Path, relative: str) -> Path:
-    path = (folder / relative).resolve()
-    if path.parent != (folder / "images").resolve() or not path.is_file():
+def reference_path(folder: Path, relative: str, directory: str | None = None) -> Path:
+    parts = Path(relative).parts
+    if len(parts) != 2 or parts[0] not in ("images", "references") or (directory and parts[0] != directory):
+        raise ValueError("参考图片路径无效")
+    parent = folder / parts[0]
+    path = folder / relative
+    if (parent.is_symlink() or parent.resolve().parent != folder.resolve()
+            or path.is_symlink() or path.resolve().parent != parent.resolve() or not path.is_file()):
         raise ValueError("参考图片文件不存在或不可读取")
     return path
+
+
+def validate_reference(content: bytes | bytearray) -> str:
+    try:
+        with Image.open(BytesIO(content), formats=tuple(IMAGE_MIME)) as image:
+            if image.width * image.height > 32_000_000:
+                raise ValueError("参考图片尺寸过大")
+            image.verify()
+            return IMAGE_MIME[image.format]
+    except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
+        raise ValueError("参考图片损坏或格式不支持") from exc
 
 
 def read_references(folder: Path, paths: tuple[str, ...]) -> tuple[tuple[str, bytes], ...]:
@@ -63,14 +79,7 @@ def read_references(folder: Path, paths: tuple[str, ...]) -> tuple[tuple[str, by
         if len(content) > remaining:
             raise ValueError("参考图片总大小不能超过 16 MB")
         remaining -= len(content)
-        try:
-            with Image.open(BytesIO(content), formats=tuple(IMAGE_MIME)) as image:
-                if image.width * image.height > 32_000_000:
-                    raise ValueError("参考图片尺寸过大")
-                image.verify()
-                result.append((IMAGE_MIME[image.format], content))
-        except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
-            raise ValueError("参考图片损坏或格式不支持") from exc
+        result.append((validate_reference(content), content))
     return tuple(result)
 
 

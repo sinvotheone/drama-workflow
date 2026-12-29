@@ -1,4 +1,4 @@
-import { request } from './http'
+import { request, requestBody } from './http'
 
 export interface ProjectDocument {
   name: string
@@ -48,8 +48,21 @@ export interface GenerationOptions {
   resolution: string
   aspect_ratio: string
   asset_ids: number[]
-  references?: { id: number; image_path: string }[]
+  asset_references?: Record<number, number[]>
 }
+
+export interface AssetReference {
+  id: number
+  asset_id: number
+  name: string
+  mime: string
+}
+
+const referencesPath = (id: number, asset?: number) =>
+  `/projects/${id}/assets${asset === undefined ? '' : '/' + asset}/references`
+
+export const referenceUrl = (id: number, ref: AssetReference) =>
+  '/api' + referencesPath(id, ref.asset_id) + '/' + ref.id
 
 type Progress = Pick<StoredAsset, 'id' | 'status' | 'image_path' | 'generation_error'>
 
@@ -86,6 +99,14 @@ export interface Storyboard {
 }
 
 export const projectsApi = {
+  references: (id: number) => request<AssetReference[]>(referencesPath(id)),
+  uploadReference: (id: number, asset: number, file: File) =>
+    requestBody<AssetReference>(referencesPath(id, asset) + '?name=' + encodeURIComponent(file.name),
+      'POST', file, 'application/octet-stream'),
+  copyReference: (id: number, asset: number, source: number, image_path: string) =>
+    request<AssetReference>(referencesPath(id, asset) + '/copy', 'POST', { asset_id: source, image_path }),
+  removeReference: (id: number, asset: number, reference: number) =>
+    request<void>(referencesPath(id, asset) + '/' + reference, 'DELETE'),
   createAsset: (id: number, data: Pick<StoredAsset, 'type' | 'name' | 'variant' | 'prompt'>) =>
     request<{ id: number; code: string }>(`/projects/${id}/assets`, 'POST', data),
   saveBlock: (id: number, position: number, content: string | null) =>

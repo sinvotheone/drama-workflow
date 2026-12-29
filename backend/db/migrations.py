@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.db.assets import import_assets
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 
 def apply_migrations(db: sqlite3.Connection) -> None:
@@ -134,6 +134,18 @@ def apply_migrations(db: sqlite3.Connection) -> None:
             db.execute("""CREATE TABLE jianying_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1), drafts_dir TEXT NOT NULL
             )""")
+        if version < 24:
+            db.execute("""ALTER TABLE model_channels ADD COLUMN max_reference_images INTEGER
+                          NOT NULL DEFAULT 4 CHECK(max_reference_images BETWEEN 0 AND 128)""")
+            db.execute("""CREATE TABLE asset_references (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                path TEXT NOT NULL,
+                name TEXT NOT NULL,
+                mime TEXT NOT NULL,
+                removed INTEGER NOT NULL DEFAULT 0
+            )""")
+            db.execute("CREATE INDEX asset_references_owner ON asset_references(asset_id, id)")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("数据库关联校验失败，已取消升级")
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

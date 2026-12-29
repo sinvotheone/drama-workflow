@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { projectsApi, type ProjectLibrary } from '../api/projects'
 
 import VoiceSample from '../components/projects/VoiceSample.vue'
+import AssetReferences from '../components/projects/AssetReferences.vue'
 import PreviewImage from '../components/projects/PreviewImage.vue'
 import AssetGallery from '../components/projects/AssetGallery.vue'
 import GenerateDialog from '../components/projects/GenerateDialog.vue'
@@ -258,6 +259,8 @@ async function show(asset: Asset) {
           :large-mode="largeMode" :asset="selected" :src="imageUrl(selected)" :busy="busy(selected)" @change="selectVersion(selected, $event)" />
         <VoiceSample v-if="selected.type === 'character'" :project-id="projectId" :asset="selected"
           @change="selected && Object.assign(selected, $event)" />
+        <AssetReferences :key="projectId + ':' + selected.id" :project-id="projectId" :asset-id="selected.id"
+          :assets="library?.assets ?? []" />
         <h3>生图提示词
           <button v-if="!editing" class="edit" :disabled="busy(selected)" @click="edit(selected)">编辑</button>
         </h3>
@@ -283,7 +286,7 @@ async function show(asset: Asset) {
         </template>
       </template>
     </dialog>
-    <GenerateDialog ref="generator" :project-id="projectId" :assets="library?.assets ?? []" @queued="queued" />
+    <GenerateDialog ref="generator" :project-id="projectId" @queued="queued" />
   </div>
 </template>
 

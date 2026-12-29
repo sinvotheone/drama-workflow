@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { modelChannelsApi, type ModelChannel } from '../../api/modelChannels'
-import { projectsApi, type StoredAsset } from '../../api/projects'
+import { projectsApi, referenceUrl, type AssetReference, type StoredAsset } from '../../api/projects'
 
-const props = defineProps<{ projectId: number; assets: StoredAsset[] }>()
+const props = defineProps<{ projectId: number }>()
 const emit = defineEmits<{ queued: [assets: StoredAsset[]] }>()
 const dialog = ref<HTMLDialogElement>()
 const channels = ref<ModelChannel[]>([])
@@ -17,54 +17,67 @@ const targets = ref<StoredAsset[]>([])
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
-const references = ref<{ id: number; image_path: string; label: string }[]>([])
-const referenceSearch = ref('')
-const canReference = computed(() => channel.value?.protocol_id === 'gpt_image_json')
-const referenceOptions = computed(() => {
-  const query = referenceSearch.value.trim().toLowerCase()
-  return props.assets.filter(asset => asset.image_path &&
-    [asset.name, asset.variant, asset.code].some(value => value?.toLowerCase().includes(query)))
+const references = ref<AssetReference[]>([])
+const selected = ref<number[]>([])
+const useBatchReferences = ref(true)
+const single = computed(() => targets.value.length === 1)
+const cap = computed(() => channel.value?.protocol_id === 'gpt_image_json' ? channel.value.max_reference_images : 0)
+const grouped = computed(() => {
+  const result: Record<number, AssetReference[]> = {}
+  for (const item of references.value) (result[item.asset_id] ??= []).push(item)
+  return result
 })
-const referenceLabel = (asset: StoredAsset) => [asset.name, asset.variant, asset.code].filter(Boolean).join(' · ')
-
-function toggleReference(asset: StoredAsset) {
-  if (saving.value || !asset.image_path) return
-  const index = references.value.findIndex(item => item.id === asset.id)
-  if (index >= 0) references.value.splice(index, 1)
-  else if (references.value.length < 4) {
-    references.value.push({ id: asset.id, image_path: asset.image_path, label: referenceLabel(asset) })
+const singleReferences = computed(() => grouped.value[targets.value[0]?.id ?? 0] ?? [])
+const selection = computed<Record<number, number[]>>(() => {
+  if (!cap.value) return {}
+  if (single.value) {
+    const target = targets.value[0]
+    return target && selected.value.length ? { [target.id]: selected.value } : {}
   }
-}
+  if (!useBatchReferences.value) return {}
+  return Object.fromEntries(targets.value.flatMap(item => {
+    const refs = grouped.value[item.id]
+    return refs?.length ? [[item.id, refs.map(ref => ref.id)]] : []
+  }))
+})
+const overLimit = computed(() => targets.value.filter(item => (selection.value[item.id]?.length ?? 0) > cap.value))
+let openSequence = 0
 
 async function open(items: StoredAsset[]) {
+  const sequence = ++openSequence
   targets.value = items
   references.value = []
-  referenceSearch.value = ''
+  selected.value = []
+  useBatchReferences.value = true
   error.value = ''
   loading.value = true
   dialog.value?.showModal()
   try {
-    channels.value = (await modelChannelsApi.list()).filter(c => c.kind === 'image' && c.protocol_id && c.models.length)
+    const [available, refs] = await Promise.all([modelChannelsApi.list(), projectsApi.references(props.projectId)])
+    if (sequence !== openSequence) return
+    channels.value = available.filter(c => c.kind === 'image' && c.protocol_id && c.models.length)
+    references.value = refs
     if (!channel.value) channelId.value = channels.value[0]?.id
     if (!channel.value?.models.includes(model.value)) model.value = channel.value?.models[0] ?? ''
     if (!channel.value) error.value = '请先在设置中添加图片渠道，并填写模型名称。'
   } catch {
+    if (sequence !== openSequence) return
     channels.value = []
-    error.value = '无法加载图片渠道，请稍后重试。'
+    error.value = '无法加载图片渠道或参考图，请稍后重试。'
   } finally {
-    loading.value = false
+    if (sequence === openSequence) loading.value = false
   }
 }
 
 async function submit() {
-  if (saving.value || !channel.value || !model.value) return
+  if (loading.value || saving.value || !channel.value || !model.value || overLimit.value.length) return
   saving.value = true
   error.value = ''
   try {
     await projectsApi.generate(props.projectId, {
       channel_id: channel.value.id, model: model.value, aspect_ratio: ratio.value,
       resolution: resolution.value, asset_ids: targets.value.map(item => item.id),
-      references: canReference.value ? references.value.map(({ id, image_path }) => ({ id, image_path })) : [],
+      asset_references: selection.value,
     })
     emit('queued', targets.value)
     dialog.value?.close()
@@ -97,33 +110,35 @@ defineExpose({ open })
         <label>画面比例<select v-model="ratio"><option v-for="r in ratios" :key="r">{{ r }}</option></select></label>
         <label>分辨率<select v-model="resolution"><option>1K</option><option>2K</option><option>4K</option></select></label>
       </div>
-      <details v-if="!loading && canReference" class="reference-picker">
-        <summary>参考图（可选，已选 {{ references.length }} / 4）</summary>
-        <p>选用当前项目资产的图片，每批最多 4 张，总计不超过 16 MB。当前批次的每项资产都会使用这些参考图。</p>
-        <div v-if="references.length" class="selected-references">
-          <button v-for="item in references" :key="item.id" type="button" class="secondary-button"
-            :disabled="saving" :aria-label="'移除参考图 ' + item.label"
-            @click="references = references.filter(ref => ref.id !== item.id)">
-            {{ item.label }} ×
-          </button>
-        </div>
-        <input v-model="referenceSearch" type="search" aria-label="搜索参考图" placeholder="按资产名称或编号搜索">
-        <p v-if="!referenceOptions.length">没有符合条件的资产图片。</p>
-        <div v-else class="reference-options">
-          <button v-for="item in referenceOptions" :key="item.id" type="button" class="secondary-button reference-option"
-            :aria-pressed="references.some(ref => ref.id === item.id)"
-            :disabled="saving || (references.length >= 4 && !references.some(ref => ref.id === item.id))"
-            @click="toggleReference(item)">
-            <img :src="'/api/projects/' + projectId + '/assets/' + item.id + '/image?v=' + encodeURIComponent(item.image_path ?? '')"
-              alt="" loading="lazy">
-            <span>{{ referenceLabel(item) }}</span>
-          </button>
-        </div>
-      </details>
+      <section v-if="!loading && cap" class="reference-picker" aria-label="本次生成的参考图">
+        <template v-if="single">
+          <p>参考图已选 {{ selected.length }} / {{ cap }} 张。留空即可文生图。</p>
+          <p v-if="!singleReferences.length">可在资产详情中添加参考图。</p>
+          <div v-else class="reference-options">
+            <label v-for="item in singleReferences" :key="item.id" class="reference-option">
+              <input v-model="selected" type="checkbox" :value="item.id" :disabled="saving">
+              <img :src="referenceUrl(projectId, item)" alt="" loading="lazy">
+              <span>{{ item.name }}</span>
+            </label>
+          </div>
+        </template>
+        <template v-else>
+          <label class="reference-option">
+            <input v-model="useBatchReferences" type="checkbox" :disabled="saving">使用每项资产自己的参考图
+          </label>
+          <p>没有参考图的资产会直接文生图。每项最多 {{ cap }} 张。</p>
+        </template>
+        <p v-if="Object.keys(selection).length">单次请求的参考图总大小最多 16 MB。</p>
+        <p v-if="overLimit.length" role="alert">
+          {{ single ? '已超过渠道上限，请减少所选图片。' :
+            '有 ' + overLimit.length + ' 项资产超过渠道上限。请调整其参考图，或关闭本批次的参考图。' }}
+        </p>
+      </section>
+      <p v-else-if="!loading && channel">当前渠道未启用参考图。</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="form-actions">
         <button type="button" class="secondary-button" :disabled="saving" @click="dialog?.close()">取消</button>
-        <button class="primary-button" :disabled="loading || saving || !channel || !model">
+        <button class="primary-button" :disabled="loading || saving || !channel || !model || !!overLimit.length">
           {{ saving ? '提交中…' : '确认生成 ' + targets.length + ' 张' }}
         </button>
       </div>
@@ -143,11 +158,8 @@ p { color: var(--dim); font-size: 14px; }
 label { display: grid; gap: 7px; font-size: 14px; }
 select { min-width: 0; padding: 10px; background: white; color: inherit; border: 1px solid var(--border); border-radius: 9px; }
 .reference-picker { margin: 16px 0; }
-.reference-picker summary { cursor: pointer; }
-.reference-picker input { width: 100%; }
-.selected-references { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .reference-options { display: grid; gap: 6px; margin-top: 8px; max-height: 200px; overflow: auto; }
 .reference-option { display: flex; align-items: center; gap: 10px; text-align: left; }
-.reference-option[aria-pressed=true] { border-color: var(--blue); background: #f0efff; }
+.reference-option span { overflow-wrap: anywhere; min-width: 0; }
 .reference-option img { width: 44px; height: 44px; border-radius: 5px; object-fit: cover; }
 </style>

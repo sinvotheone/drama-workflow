@@ -12,6 +12,7 @@ export interface ModelChannel {
   base_url: string
   models: string[]
   has_api_key: boolean
+  max_reference_images: number
 }
 
 export interface ChannelDraft {
@@ -21,6 +22,7 @@ export interface ChannelDraft {
   base_url: string
   models: string[]
   api_key: string
+  max_reference_images?: number
 }
 
 export interface ChannelProbe {

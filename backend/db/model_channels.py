@@ -3,7 +3,7 @@ import sqlite3
 
 def list_channels(db: sqlite3.Connection):
     rows = db.execute("""
-        SELECT c.id, c.name, c.kind, c.protocol_id, c.base_url, (c.api_key != '') AS has_api_key, m.model
+        SELECT c.id, c.name, c.kind, c.protocol_id, c.base_url, c.max_reference_images, (c.api_key != '') AS has_api_key, m.model
         FROM model_channels c
         LEFT JOIN model_channel_models m ON m.channel_id = c.id
         WHERE c.kind IN ('image', 'video')
@@ -35,25 +35,26 @@ def _replace_models(db: sqlite3.Connection, channel_id: int, models: list[str]) 
 
 
 def create_channel(db: sqlite3.Connection, *, name: str, kind: str, base_url: str,
-                   models: list[str], api_key: str, protocol_id: str | None):
+                   models: list[str], api_key: str, protocol_id: str | None, max_reference_images: int | None):
     with db:
         row = db.execute("""
-            INSERT INTO model_channels (name, kind, base_url, api_key, protocol_id) VALUES (?, ?, ?, ?, ?)
-            RETURNING id, name, kind, protocol_id, base_url, (api_key != '') AS has_api_key
-        """, (name, kind, base_url, api_key, protocol_id)).fetchone()
+            INSERT INTO model_channels (name, kind, base_url, api_key, protocol_id, max_reference_images) VALUES (?, ?, ?, ?, ?, COALESCE(?, 4))
+            RETURNING id, name, kind, protocol_id, base_url, max_reference_images, (api_key != '') AS has_api_key
+        """, (name, kind, base_url, api_key, protocol_id, max_reference_images)).fetchone()
         _replace_models(db, row["id"], models)
     return {**dict(row), "models": models}
 
 
 def update_channel(db: sqlite3.Connection, channel_id: int, *, name: str, kind: str,
-                   base_url: str, models: list[str], api_key: str, protocol_id: str | None):
+                   base_url: str, models: list[str], api_key: str, protocol_id: str | None, max_reference_images: int | None):
     with db:
         row = db.execute("""
             UPDATE model_channels
-            SET name = ?, kind = ?, base_url = ?, api_key = COALESCE(NULLIF(?, ''), api_key), protocol_id = ?
+            SET name = ?, kind = ?, base_url = ?, api_key = COALESCE(NULLIF(?, ''), api_key), protocol_id = ?,
+                max_reference_images = COALESCE(?, max_reference_images)
             WHERE id = ? AND kind IN ('image', 'video')
-            RETURNING id, name, kind, protocol_id, base_url, (api_key != '') AS has_api_key
-        """, (name, kind, base_url, api_key, protocol_id, channel_id)).fetchone()
+            RETURNING id, name, kind, protocol_id, base_url, max_reference_images, (api_key != '') AS has_api_key
+        """, (name, kind, base_url, api_key, protocol_id, max_reference_images, channel_id)).fetchone()
         if row is None:
             return None
         _replace_models(db, channel_id, models)

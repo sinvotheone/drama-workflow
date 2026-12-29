@@ -21,6 +21,7 @@ class ChannelInput(BaseModel):
     protocol_id: str | None = None
     base_url: BaseURL
     models: list[ModelId] = Field(default_factory=list)
+    max_reference_images: int | None = Field(default=None, ge=0, le=128, strict=True)
     api_key: SecretStr = SecretStr("")
 
     @field_validator("models")
@@ -37,6 +38,7 @@ class Channel(BaseModel):
     base_url: str
     models: list[str]
     has_api_key: bool
+    max_reference_images: int
 
 
 class ChannelKey(BaseModel):

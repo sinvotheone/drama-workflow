@@ -108,7 +108,7 @@ def create_channel(data: ChannelInput, db: DatabaseConnection, plugins: Plugins)
     return channel_db.create_channel(
         db, name=data.name, kind=data.kind, protocol_id=selected_protocol(data, plugins),
         base_url=str(data.base_url), models=data.models,
-        api_key=data.api_key.get_secret_value().strip(),
+        api_key=data.api_key.get_secret_value().strip(), max_reference_images=data.max_reference_images,
     )
 
 
@@ -143,7 +143,7 @@ def update_channel(channel_id: int, data: ChannelInput, db: DatabaseConnection, 
     channel = channel_db.update_channel(
         db, channel_id, name=data.name, kind=data.kind, protocol_id=selected_protocol(data, plugins),
         base_url=str(data.base_url),
-        models=data.models, api_key=data.api_key.get_secret_value().strip(),
+        models=data.models, api_key=data.api_key.get_secret_value().strip(), max_reference_images=data.max_reference_images,
     )
     if channel is None:
         raise HTTPException(404, "模型渠道不存在")

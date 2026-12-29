@@ -44,36 +44,85 @@ class ImageTests(unittest.TestCase):
     def generate(self, **changes):
         return self.client.post(self.url + "/generate", json=self.options | changes)
 
+    def upload_reference(self, asset=1, content=None):
+        return self.client.post(
+            f"{self.url}/{asset}/references", params={"name": "设定.png"},
+            content=self.png if content is None else content,
+        ).raise_for_status().json()
+
     def test_reference_images_are_sent_in_order_and_pinned_for_retry(self):
-        self.send.return_value = self.success
-        self.generate(asset_ids=[1, 2], concurrency=1).raise_for_status()
-        assets = self.client.get(self.url).json()["assets"]
-        refs = [{"id": item["id"], "image_path": item["image_path"]} for item in reversed(assets)]
         first = BytesIO()
         Image.new("RGB", (8, 8), "red").save(first, "PNG")
-        (self.folder / refs[0]["image_path"]).write_bytes(first.getvalue())
+        blue = self.upload_reference()
+        red = self.upload_reference(content=first.getvalue())
+        refs = [red["id"], blue["id"]]
         expected = ["data:image/png;base64," + b64encode(data).decode() for data in (first.getvalue(), self.png)]
         self.send.return_value = httpx.Response(429)
-        self.generate(references=refs).raise_for_status()
+        self.generate(asset_references={1: refs}).raise_for_status()
         self.assertEqual(json.loads(self.send.call_args.args[0].content)["image"], expected)
-        snapshot = self.client.get("/api/tasks/image/3").raise_for_status().json()["snapshot"]
-        self.assertEqual(snapshot["references"], refs)
+        snapshot = self.client.get("/api/tasks/image/1").raise_for_status().json()["snapshot"]
+        self.assertEqual(snapshot["asset_references"], {"1": refs})
         self.assertNotIn("base64", json.dumps(snapshot))
 
+        ref_url = f"{self.url}/1/references/{red['id']}"
+        self.assertEqual(self.client.get(ref_url).content, first.getvalue())
+        self.client.delete(ref_url).raise_for_status()
+        self.assertEqual(self.client.get(ref_url).status_code, 404)
+        self.assertEqual(self.generate(asset_references={1: refs}).status_code, 422)
         self.send.return_value = self.success
-        self.generate(asset_ids=[2]).raise_for_status()
-        self.client.post("/api/tasks/image/3/retry").raise_for_status()
+        self.client.post("/api/tasks/image/1/retry").raise_for_status()
         self.assertEqual(json.loads(self.send.call_args.args[0].content)["image"], expected)
 
-    def test_rejects_invalid_reference_before_queueing(self):
+    def test_copy_and_batch_reference_isolation(self):
         self.send.return_value = self.success
         self.generate().raise_for_status()
         relative = self.client.get(self.url).json()["assets"][0]["image_path"]
-        for ref in ({"id": 3, "image_path": relative}, {"id": 1, "image_path": "documents/assets.md"}):
-            self.assertEqual(self.generate(references=[ref]).status_code, 422)
+        copy_url = self.url + "/2/references/copy"
+        self.assertEqual(self.client.post(copy_url, json={"asset_id": 3, "image_path": relative}).status_code, 422)
+        copied = self.client.post(copy_url, json={"asset_id": 1, "image_path": relative}).raise_for_status().json()
         (self.folder / relative).unlink()
-        self.assertEqual(self.generate(references=[{"id": 1, "image_path": relative}]).status_code, 422)
+        self.assertEqual(self.generate(asset_references={1: [copied["id"]]}).status_code, 422)
+        self.assertEqual(self.generate(asset_references={2: [copied["id"]]}).status_code, 422)
         self.assertEqual(self.send.call_count, 1)
+        self.send.side_effect = lambda request: httpx.Response(200, json={
+            "data": [{"b64_json": b64encode(self.png).decode()}]})
+        self.generate(asset_ids=[1, 2], asset_references={2: [copied["id"]]}).raise_for_status()
+        payloads = {p["prompt"]: p for p in (json.loads(c.args[0].content) for c in self.send.call_args_list[-2:])}
+        self.assertNotIn("image", payloads["书本"])
+        self.assertEqual(payloads["铅笔"]["image"], ["data:image/png;base64," + b64encode(self.png).decode()])
+
+    def test_channel_reference_limit_and_opt_out(self):
+        channel = self.options["channel_id"]
+        channel_url = f"/api/settings/channels/{channel}"
+        draft = dict(name="图", kind="image", base_url="https://example.org", models=["gpt-image-2"])
+        refs = [self.upload_reference()["id"] for _ in range(5)]
+        self.assertEqual(self.generate(asset_references={1: refs}).status_code, 422)
+        updated = self.client.put(channel_url, json=draft | {"max_reference_images": 5}).raise_for_status().json()
+        self.assertEqual(updated["max_reference_images"], 5)
+        self.send.return_value = self.success
+        self.generate(asset_references={1: refs}).raise_for_status()
+        self.assertEqual(len(json.loads(self.send.call_args.args[0].content)["image"]), 5)
+        self.client.put(channel_url, json=draft | {"max_reference_images": 0}).raise_for_status()
+        self.assertEqual(self.generate(asset_references={1: refs[:1]}).status_code, 422)
+        self.send.return_value = httpx.Response(429)
+        self.generate().raise_for_status()
+        self.assertNotIn("image", json.loads(self.send.call_args.args[0].content))
+
+    def test_legacy_reference_snapshot_can_retry(self):
+        self.send.return_value = self.success
+        self.generate(asset_ids=[2]).raise_for_status()
+        relative = self.client.get(self.url).json()["assets"][1]["image_path"]
+        self.send.return_value = httpx.Response(429)
+        self.generate().raise_for_status()
+        with connect(self.database) as db, db:
+            snapshot = json.loads(db.execute("SELECT snapshot FROM image_tasks WHERE id=2").fetchone()[0])
+            snapshot.pop("asset_references")
+            snapshot["references"] = [{"id": 2, "image_path": relative}]
+            db.execute("UPDATE image_tasks SET snapshot=? WHERE id=2", (json.dumps(snapshot),))
+        self.send.return_value = self.success
+        self.client.post("/api/tasks/image/2/retry").raise_for_status()
+        self.assertEqual(json.loads(self.send.call_args.args[0].content)["image"],
+                         ["data:image/png;base64," + b64encode(self.png).decode()])
 
     def test_manual_asset_in_batch(self):
         asset = self.client.post(self.url, json=dict(type="character", name="学员", variant="群像",
@@ -165,7 +214,7 @@ class ImageTests(unittest.TestCase):
         (folder / ("1-" + "b" * 32 + ".png")).write_bytes(self.png)
         (folder / ("3-" + "a" * 32 + ".png")).write_bytes(self.png)
         with connect(self.database) as db:
-            db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE jianying_settings; DROP TABLE image_tasks; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
+            db.executescript("ALTER TABLE assets DROP COLUMN audio_path; ALTER TABLE assets DROP COLUMN audio_seconds; DROP TABLE asset_references; ALTER TABLE model_channels DROP COLUMN max_reference_images; DROP TABLE jianying_settings; DROP TABLE image_tasks; DROP TABLE video_styles; DROP TABLE storyboard_prompts; DROP TABLE runtime_settings; DROP TABLE upload_cache; DROP TABLE video_tasks; DROP TABLE storyboard_choices; DROP TABLE asset_images; PRAGMA user_version = 12;")
         with TestClient(create_app(self.database)) as reopened:
             self.assertEqual(len(reopened.get(self.url + "/1/images").json()), 2)
             self.assertEqual(reopened.get("/api/projects/2/assets/3/images").json(), [])
