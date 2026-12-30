@@ -83,6 +83,14 @@ async function openWindow() {
         shell.showItemInFolder(result.path)
         return true
       })
+      ipcMain.handle('reveal-path', async (event, value) => {
+        if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+            new URL(event.senderFrame.url).origin !== url || typeof value !== 'string' || !path.isAbsolute(value)) return false
+        const target = path.resolve(value)
+        if (!require('node:fs').existsSync(target)) return false
+        shell.openPath(target)
+        return true
+      })
       const updater = process.platform === 'win32' && app.isPackaged
         ? require('electron-updater').autoUpdater : null
       const updates = createUpdates(updater, app.getVersion(), async () => {
@@ -113,6 +121,7 @@ async function openWindow() {
         for (const channel of Object.keys(updateHandlers)) ipcMain.removeHandler(channel)
         ipcMain.removeHandler('choose-projects-dir')
         ipcMain.removeHandler('reveal-task')
+        ipcMain.removeHandler('reveal-path')
       })
       await window.loadURL(url)
       return

@@ -126,6 +126,10 @@ export const projectsApi = {
     request<ImageVersion[]>(`/projects/${id}/assets/${asset}/images`),
   selectImage: (id: number, asset: number, image: number) =>
     request<{ image_path: string }>(`/projects/${id}/assets/${asset}/images/${image}`, 'PUT'),
+  deleteImage: (id: number, asset: number, image: number) =>
+    request<void>(`/projects/${id}/assets/${asset}/images/${image}`, 'DELETE'),
+  assetFolder: (id: number, asset: number) =>
+    request<{ path: string }>(`/projects/${id}/assets/${asset}/folder`),
   generate: (id: number, data: GenerationOptions) =>
     request<{ queued: number }>(`/projects/${id}/assets/generate`, 'POST', data),
   progress: (id: number) => request<Progress[]>(`/projects/${id}/assets/progress`),

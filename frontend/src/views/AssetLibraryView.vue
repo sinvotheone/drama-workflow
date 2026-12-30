@@ -138,6 +138,17 @@ function selectVersion(asset: Asset, path: string) {
   poll()
 }
 
+async function revealFolder(asset: Asset) {
+  try {
+    const result = await projectsApi.assetFolder(props.projectId, asset.id)
+    if (!await window.storageDialog?.revealPath(result.path)) {
+      saveError.value = '无法打开图片目录'
+    }
+  } catch (cause) {
+    saveError.value = cause instanceof Error ? cause.message : '无法打开图片目录'
+  }
+}
+
 const creator = ref<HTMLDialogElement>()
 const newAsset = ref({ type: 'character' as Asset['type'], name: '', variant: '', prompt: '' })
 function startCreate() {
@@ -270,7 +281,8 @@ async function show(asset: Asset) {
         <span v-if="selected.variant" class="variant">{{ selected.variant }}</span>
         <p v-if="selected.generation_error" role="alert">{{ selected.generation_error }}</p>
         <AssetGallery v-if="selected.image_path" v-model:switching="switching" :project-id="projectId"
-          :large-mode="largeMode" :asset="selected" :src="imageUrl(selected)" :busy="busy(selected)" @change="selectVersion(selected, $event)" />
+          :large-mode="largeMode" :asset="selected" :src="imageUrl(selected)" :busy="busy(selected)"
+          @change="selectVersion(selected, $event)" @deleted="selected && Object.assign(selected, { image_path: null, status: 'pending' })" />
         <VoiceSample v-if="selected.type === 'character'" :project-id="projectId" :asset="selected"
           @change="selected && Object.assign(selected, $event)" />
         <AssetReferences :key="projectId + ':' + selected.id" :project-id="projectId" :asset-id="selected.id"
@@ -293,6 +305,7 @@ async function show(asset: Asset) {
           <p class="full" tabindex="0">{{ selected.prompt }}</p>
           <div class="form-actions">
             <button class="secondary-button" :disabled="switching" @click="dialog?.close()">关闭</button>
+            <button class="secondary-button" :disabled="switching" @click="revealFolder(selected)">打开所在文件夹</button>
             <button class="generate" :disabled="busy(selected) || switching" @click="generator?.open([selected])">
               {{ busy(selected) ? statuses[selected.status] : selected.image_path ? '重新生图' : '开始生图' }}
             </button>

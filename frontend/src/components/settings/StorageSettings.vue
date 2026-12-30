@@ -4,7 +4,11 @@ import { systemApi, type StorageSettings } from '../../api/system'
 
 declare global {
   interface Window {
-    storageDialog?: { chooseDirectory(): Promise<string | null>; revealTask(kind: string, id: number): Promise<boolean> }
+    storageDialog?: {
+      chooseDirectory(): Promise<string | null>
+      revealTask(kind: string, id: number): Promise<boolean>
+      revealPath(path: string): Promise<boolean>
+    }
   }
 }
 

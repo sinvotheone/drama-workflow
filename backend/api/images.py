@@ -155,6 +155,57 @@ def asset_image(project_id: int, asset_id: int, db: DatabaseConnection):
     raise HTTPException(404, "未找到资产图片")
 
 
+@router.get("/{asset_id}/folder")
+def asset_folder(project_id: int, asset_id: int, db: DatabaseConnection):
+    row = db.execute("""
+        SELECT p.storage_path, a.image_path FROM assets a JOIN projects p ON p.id=a.project_id
+        WHERE a.project_id=? AND a.id=?
+    """, (project_id, asset_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "资产不存在")
+    folder = data_dir(db) / row["storage_path"]
+    try:
+        target = reference_path(folder, row["image_path"], "images") if row["image_path"] else None
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, "图片文件不存在") from exc
+    if target is None:
+        raise HTTPException(404, "图片目录不存在")
+    return {"path": str(target.parent.resolve())}
+
+
+@router.delete("/{asset_id}/images/{image_id}", status_code=204)
+def delete_image(project_id: int, asset_id: int, image_id: int, db: DatabaseConnection):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""
+            SELECT i.image_path, a.image_path AS current_path, a.status, p.storage_path
+            FROM asset_images i JOIN assets a ON i.asset_id=a.id JOIN projects p ON a.project_id=p.id
+            WHERE p.id=? AND a.id=? AND i.id=?
+        """, (project_id, asset_id, image_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "图片版本不存在")
+        if row["status"] in ("queued", "generating"):
+            raise HTTPException(409, "请等生图结束后再删除图片")
+        try:
+            path = reference_path(data_dir(db) / row["storage_path"], row["image_path"], "images")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(404, "图片文件不存在") from exc
+        db.execute("DELETE FROM asset_images WHERE id=?", (image_id,))
+        if row["current_path"] == row["image_path"]:
+            next_row = db.execute(
+                "SELECT image_path FROM asset_images WHERE asset_id=? ORDER BY id DESC LIMIT 1",
+                (asset_id,),
+            ).fetchone()
+            next_path = next_row["image_path"] if next_row else None
+            db.execute("""
+                UPDATE assets SET image_path=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?
+            """, (next_path, "completed" if next_path else "pending", asset_id))
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 @router.get("/{asset_id}/images")
 def image_history(project_id: int, asset_id: int, db: DatabaseConnection):
     return [dict(row) for row in db.execute("""
