@@ -28,6 +28,8 @@ WITH jobs AS (
     SELECT *, CASE WHEN status IN ('generating','uploading','submitting','running','downloading')
                    THEN 'active' ELSE status END bucket
     FROM jobs WHERE (:kind IS NULL OR kind=:kind) AND (:project IS NULL OR project_id=:project)
+      AND (:date_from IS NULL OR created_at >= :date_from)
+      AND (:date_to IS NULL OR created_at <= :date_to)
 )
 """
 
@@ -43,8 +45,11 @@ def active_count(db: DatabaseConnection):
 
 @router.get("")
 def listing(db: DatabaseConnection, kind: Kind | None = None, project: int | None = None,
-            status: Group | None = None, page: int = Query(1, ge=1), size: int = Query(30, ge=1, le=100)):
-    args = dict(kind=kind, project=project, status=status, size=size, offset=(page-1)*size)
+            status: Group | None = None, date_from: str | None = Query(None, min_length=19, max_length=32),
+            date_to: str | None = Query(None, min_length=19, max_length=32),
+            page: int = Query(1, ge=1), size: int = Query(30, ge=1, le=100)):
+    args = dict(kind=kind, project=project, status=status, date_from=date_from, date_to=date_to,
+                size=size, offset=(page-1)*size)
     with db:
         db.execute("BEGIN")
         counts = dict(db.execute(FEED + "SELECT bucket,count(*) FROM filtered GROUP BY bucket", args))

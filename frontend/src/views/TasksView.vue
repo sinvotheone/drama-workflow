@@ -32,6 +32,13 @@ const feed = ref<Feed>({ items: [], counts: {} })
 const project = ref('')
 const kind = ref('')
 const status = ref('')
+const now = new Date()
+const localDate = (date: Date) => {
+  const offset = date.getTimezoneOffset() * 60000
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16)
+}
+const dateFrom = ref(localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate())))
+const dateTo = ref(localDate(now))
 const page = ref(1)
 const size = 30
 const checked = ref<string[]>([])
@@ -62,6 +69,8 @@ async function refresh() {
   if (project.value) params.set('project', project.value)
   if (kind.value) params.set('kind', kind.value)
   if (status.value) params.set('status', status.value)
+  if (dateFrom.value) params.set('date_from', new Date(dateFrom.value).toISOString().replace('T', ' ').slice(0, 19))
+  if (dateTo.value) params.set('date_to', new Date(dateTo.value).toISOString().replace('T', ' ').slice(0, 19))
   try {
     const result = await request<Feed>('/tasks?' + params)
     if (version !== revision) return
@@ -83,8 +92,8 @@ async function refresh() {
     }
   }
 }
-watch([project, kind, status], () => { page.value = 1 })
-watch([project, kind, status, page], () => { checked.value = []; refresh() })
+watch([project, kind, status, dateFrom, dateTo], () => { page.value = 1 })
+watch([project, kind, status, dateFrom, dateTo, page], () => { checked.value = []; refresh() })
 onMounted(() => {
   refresh()
   projectsApi.list().then(data => projects.value = data).catch(() => { error.value = '无法读取项目列表' })
@@ -139,6 +148,11 @@ const time = (s: string) => new Date(s.replace(' ', 'T') + 'Z').toLocaleString('
     <header>
       <div><h1>任务中心</h1><p>查看各项目的图片与视频任务，每 3 秒自动刷新</p></div>
       <div class="controls">
+        <label class="date-range">
+          <input v-model="dateFrom" type="datetime-local" aria-label="开始时间">
+          <span>～</span>
+          <input v-model="dateTo" type="datetime-local" aria-label="结束时间">
+        </label>
         <select v-model="project" aria-label="筛选项目">
           <option value="">全部项目</option>
           <option v-for="p in projects" :key="p.id" :value="String(p.id)">{{ p.title }}</option>
@@ -227,6 +241,8 @@ p,small { line-height:1.6; color:#677088; }
 p { margin:6px 0; }
 button,select { padding:8px 13px; background:white; color:inherit; border-radius:8px; border:1px solid #dde0e9; font-size:13px; }
 select { max-width:min(35vw,280px); }
+.date-range { display:flex; align-items:center; gap:6px; }
+.date-range input { width:190px; padding:8px 9px; border:1px solid #dde0e9; border-radius:8px; color:inherit; background:white; }
 button:disabled { opacity:.45; }
 button:not(:disabled):hover, select:hover { border-color:#8e88ef; color:#5048db; }
 .list { background:white; border:1px solid #e1e4ec; border-radius:16px; overflow:hidden; margin-top:18px; }
@@ -268,5 +284,5 @@ pre { background:#f5f6fa; border-radius:10px; padding:14px; white-space:pre-wrap
 .list > details, .list > p { margin:8px 20px; }
 summary { cursor:pointer; }
 dialog a { display:inline-block; margin-top:15px; padding-left:0; }
-@media(max-width:540px) { .controls { gap:4px; } button,select { padding:7px; } }
+@media(max-width:540px) { .controls { gap:4px; } button,select { padding:7px; } .date-range { width:100%; } .date-range input { min-width:0; width:calc(50% - 12px); } }
 </style>
