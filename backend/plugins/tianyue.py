@@ -12,7 +12,7 @@ from backend.uploaders import UploadResult
 
 UPLOAD = "https://imageproxy.zhongzhuan.chat/api/upload"
 
-CATALOG = "http://model.tianyue.xyz:1530/get_model/video_w"
+CATALOG = "http://model.tianyue.xyz:1530/get_model_hj"
 DEFAULT_RESOLUTION = "auto"
 
 

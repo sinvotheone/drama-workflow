@@ -106,7 +106,18 @@ async function readModels() {
   try {
     if (!current.protocol_id || !current.models.length) throw Error('请在设置中选择视频插件并添加模型。')
     const list = await modelChannelsApi.videoModels(current.protocol_id, { channel_id: current.id })
-    models.value = list.filter(m => current.models.includes(m.id) && m.capabilities.modes.includes('reference') && m.capabilities.max_images > 0)
+    const configured = new Map(current.models.map(model => [model.trim().toLowerCase(), model.trim()]))
+    const available = list.filter(m => configured.has(m.id.trim().toLowerCase())
+      && m.capabilities.modes.includes('reference') && m.capabilities.max_images > 0)
+    const known = new Set(available.map(m => m.id.trim().toLowerCase()))
+    const template = available[0] ?? list.find(m => m.capabilities.modes.includes('reference') && m.capabilities.max_images > 0)
+    const manual = template
+      ? current.models.filter(model => model.trim() && !known.has(model.trim().toLowerCase())).map(model => ({
+          ...template, id: model.trim(), name: model.trim(),
+          capabilities: { ...template.capabilities, note: '该模型未出现在天悦公开目录，按手动配置尝试提交。' },
+        }))
+      : []
+    models.value = [...available, ...manual]
     modelId.value = models.value[0]?.id ?? ''
     if (!modelId.value) throw Error('未找到可用的参考图模型，请检查渠道权限和已勾选的模型。')
   } catch (e) { error.value = message(e) }
