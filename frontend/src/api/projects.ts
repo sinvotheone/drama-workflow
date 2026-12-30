@@ -130,6 +130,8 @@ export const projectsApi = {
     request<void>(`/projects/${id}/assets/${asset}/images/${image}`, 'DELETE'),
   assetFolder: (id: number, asset: number) =>
     request<{ path: string }>(`/projects/${id}/assets/${asset}/folder`),
+  uploadImage: (id: number, asset: number, file: File) =>
+    requestBody<{ image_path: string }>(`/projects/${id}/assets/${asset}/upload`, 'POST', file, file.type),
   generate: (id: number, data: GenerationOptions) =>
     request<{ queued: number }>(`/projects/${id}/assets/generate`, 'POST', data),
   progress: (id: number) => request<Progress[]>(`/projects/${id}/assets/progress`),

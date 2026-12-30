@@ -149,6 +149,23 @@ async function revealFolder(asset: Asset) {
   }
 }
 
+function uploadImage(event: Event, asset: Asset) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || saving.value || busy(asset)) return
+  saving.value = true
+  saveError.value = ''
+  void projectsApi.uploadImage(props.projectId, asset.id, file).then(result => {
+    asset.image_path = result.image_path
+    asset.status = 'completed'
+    dialog.value?.close()
+    return load()
+  }).catch(cause => {
+    saveError.value = cause instanceof Error ? cause.message : '上传图片失败'
+  }).finally(() => { saving.value = false })
+}
+
 const creator = ref<HTMLDialogElement>()
 const newAsset = ref({ type: 'character' as Asset['type'], name: '', variant: '', prompt: '' })
 function startCreate() {
@@ -306,10 +323,16 @@ async function show(asset: Asset) {
           <div class="form-actions">
             <button class="secondary-button" :disabled="switching" @click="dialog?.close()">关闭</button>
             <button class="secondary-button" :disabled="switching" @click="revealFolder(selected)">打开所在文件夹</button>
+            <label class="secondary-button upload-image">
+              上传图片
+              <input type="file" accept="image/png,image/jpeg,image/webp" :disabled="saving || busy(selected)"
+                @change="uploadImage($event, selected)">
+            </label>
             <button class="generate" :disabled="busy(selected) || switching" @click="generator?.open([selected])">
               {{ busy(selected) ? statuses[selected.status] : selected.image_path ? '重新生图' : '开始生图' }}
             </button>
           </div>
+          <p v-if="saveError" role="alert">{{ saveError }}</p>
         </template>
       </template>
     </dialog>
@@ -398,6 +421,8 @@ dialog::backdrop { background: #10183066; }
 dialog .variant { margin-top: 9px; }
 .full { max-height: 48dvh; overflow: auto; padding: 16px; border-radius: 10px; background: #f4f6fa; user-select: text; }
 .generate { background: var(--blue); color: white; min-height: 39px; }
+.upload-image { position: relative; overflow: hidden; cursor: pointer; }
+.upload-image input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: inherit; }
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 @media (max-width: 820px) { .tiles { grid-template-columns: repeat(2,minmax(0,1fr)); } .toolbar input { width: 100%; } }
 @media (max-width: 540px) { .tiles { grid-template-columns: 1fr; } .filters { width: 100%; } .filters button { flex: 1; padding-inline: 5px; } }

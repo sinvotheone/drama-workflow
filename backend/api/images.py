@@ -2,6 +2,7 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -10,7 +11,8 @@ from backend.api.dependencies import DatabaseConnection
 from backend.protocols.base import ImageParams
 from backend.protocols.gpt_image_json import SIZES
 from backend.services.image_requests import (
-    MAX_CONCURRENCY, MAX_REFERENCE_BYTES, ChannelQueue, generate_batch, image_channel, reference_path,
+    MAX_BYTES, MAX_CONCURRENCY, MAX_REFERENCE_BYTES, ChannelQueue, generate_batch, image_channel,
+    image_stem, save_image, validate_reference, reference_path,
 )
 from backend.services.storage import data_dir
 
@@ -153,6 +155,50 @@ def asset_image(project_id: int, asset_id: int, db: DatabaseConnection):
         else:
             return FileResponse(path, headers={"Cache-Control": "no-cache"})
     raise HTTPException(404, "未找到资产图片")
+
+
+def store_uploaded_image(db, project_id: int, asset_id: int, content: bytes):
+    try:
+        validate_reference(content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""
+            SELECT a.name, a.variant, a.asset_code, a.asset_type, a.status, p.storage_path
+            FROM assets a JOIN projects p ON p.id=a.project_id
+            WHERE a.project_id=? AND a.id=?
+        """, (project_id, asset_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "资产不存在")
+        if row["status"] in ("queued", "generating"):
+            raise HTTPException(409, "请等当前生成任务结束后再上传")
+        folder = data_dir(db) / row["storage_path"]
+        version = db.execute("SELECT count(*) + 1 FROM asset_images WHERE asset_id=?", (asset_id,)).fetchone()[0]
+        try:
+            path = save_image(folder, row["asset_type"], image_stem(row["name"], row["variant"], row["asset_code"]),
+                             version, content)
+        except (KeyError, OSError, ValueError) as exc:
+            raise HTTPException(422, "图片格式不支持或保存失败") from exc
+        db.execute("INSERT INTO asset_images (asset_id,image_path,prompt) VALUES (?,?,?)",
+                   (asset_id, path, "手动上传"))
+        db.execute("""
+            UPDATE assets SET image_path=?, status='completed', generation_error=NULL,
+                              updated_at=CURRENT_TIMESTAMP WHERE id=?
+        """, (path, asset_id))
+    return {"image_path": path}
+
+
+@router.post("/{asset_id}/upload", status_code=201)
+async def upload_image(project_id: int, asset_id: int, request: Request, db: DatabaseConnection):
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_BYTES:
+            raise HTTPException(413, "图片不能超过 32 MB")
+        content.extend(chunk)
+    if not content:
+        raise HTTPException(422, "图片不能为空")
+    return await run_in_threadpool(store_uploaded_image, db, project_id, asset_id, bytes(content))
 
 
 @router.get("/{asset_id}/folder")
