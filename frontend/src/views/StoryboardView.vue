@@ -24,6 +24,7 @@ const search = ref('')
 const selection = ref<number[]>([])
 const saving = ref(false)
 const saveError = ref('')
+const creating = ref(false)
 const unresolved = (r: ShotRef) => !r.ids.length && !r.manual
 const count = (b: StoryBlock) => b.refs.filter(unresolved).length
 const blocks = computed(() => board.value?.blocks ?? [])
@@ -57,6 +58,26 @@ async function load() {
     emit('title', board.value.title)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '分镜加载失败'
+  }
+}
+
+async function createBlock() {
+  if (creating.value) return
+  creating.value = true
+  saveError.value = ''
+  try {
+    const created = await projectsApi.createStoryBlock(props.projectId)
+    await load()
+    position.value = created.position
+    review.value = false
+    query.value = ''
+    checked.value.clear()
+    await nextTick()
+    reader.value?.scrollTo(0, 0)
+  } catch (cause) {
+    saveError.value = cause instanceof Error ? cause.message : '新增分镜失败'
+  } finally {
+    creating.value = false
   }
 }
 const checked = ref(new Set<number>())
@@ -197,9 +218,11 @@ async function save(ids: number[] | null) {
       <h2>分镜工作台</h2><span class="tag">{{ blocks.length }} 个分镜</span>
       <span v-if="pending">{{ pending }} 个分镜待核对</span>
       <span class="file">{{ board.filename }}</span>
+      <button class="secondary-button" :disabled="creating" @click="createBlock">{{ creating ? '新增中…' : '＋ 新增分镜' }}</button>
       <JianyingExport v-if="blocks.length" :project-id="projectId" />
       <VideoPanel v-if="current" @submitted="refreshProgress" :key="current.position" :block="current" :active="active(current.position)" :assets="assets" :project-id="projectId" />
     </div>
+    <p v-if="saveError && !editor?.open" role="alert">{{ saveError }}</p>
     <div v-if="blocks.length" class="batch">
       <button class="secondary-button" :disabled="!selectable.length" @click="toggleAll">
         {{ allChecked ? '取消全选' : '全选' }}{{ review || query.trim() ? '当前结果' : '' }}

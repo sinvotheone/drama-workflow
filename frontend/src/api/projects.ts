@@ -137,6 +137,8 @@ export const projectsApi = {
   progress: (id: number) => request<Progress[]>(`/projects/${id}/assets/progress`),
   storyboard: (id: number) =>
     request<Storyboard>('/projects/' + id + '/storyboard'),
+  createStoryBlock: (id: number) =>
+    request<{ position: number; title: string }>('/projects/' + id + '/storyboard', 'POST'),
   library: (id: number) => request<ProjectLibrary>('/projects/' + id + '/assets'),
   previewAssets: (asset: ProjectDocument) => request<AssetPreview>('/projects/asset-preview', 'POST', asset),
   rename: (id: number, title: string) =>

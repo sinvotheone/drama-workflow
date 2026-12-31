@@ -8,6 +8,10 @@ import httpx
 
 from backend.db.database import connect
 from backend.plugins import VideoPlugin, VideoRequest
+from backend.services.app_logging import get_logger
+
+
+logger = get_logger(__name__)
 
 
 def update(database, task, status, *, remote_id=None, error=None, path=None):
@@ -56,6 +60,7 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
                 pass
             else:
                 if result.status == "failed":
+                    logger.error("Video provider reported failure task_id=%s stage=%s", task, phase)
                     update(database, task, "failed", error=result.error)
                     return
                 if result.status == "completed":
@@ -69,12 +74,14 @@ async def run_video(database: Path, folder: Path, task: int, position: int, plug
                     return
             interval = stages.settings.poll_interval * random.uniform(0.9, 1.1)
             await asyncio.sleep(min(interval, max(0, deadline - time.monotonic())))
+        logger.warning("Video polling timed out task_id=%s", task)
         update(database, task, "paused", error="轮询已达到时间上限，可继续查询")
     except (Exception, SystemExit) as exc:
         detail = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
         message = f"{phase}失败（{detail}）"
         if phase == "提交":
             message += "，请先核对渠道记录，避免重复计费"
+        logger.exception("Video task failed task_id=%s stage=%s detail=%s", task, phase, detail)
         update(database, task, "paused" if remote_id else "failed", error=message, remote_id=remote_id)
     finally:
         temporary.unlink(missing_ok=True)

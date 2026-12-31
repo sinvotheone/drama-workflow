@@ -6,6 +6,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.requests import Request
 
 from backend.api import asset_references, tasks, voices, health, images, jianying, model_channels, projects, storage, storyboard, videos, runtime, video_styles
 from backend.plugins.registry import VideoRegistry
@@ -15,10 +16,27 @@ from backend.uploaders import UploadManager
 from backend.config import DATABASE, FRONTEND
 from backend.db.database import connect, initialize_database
 from backend.services.storage import initialize_storage
+from backend.services.app_logging import close_logging, configure_logging, get_logger
+
+
+logger = get_logger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging(app.state.database.parent)
+    try:
+        async with application_lifespan(app):
+            yield
+    except Exception:
+        logger.exception("Backend lifecycle failed")
+        raise
+    finally:
+        close_logging(app.state.database.parent)
+
+
+@asynccontextmanager
+async def application_lifespan(app: FastAPI):
     app.state.image_queues = {}
     app.state.video_jobs = set()
     app.state.video_queues = {}
@@ -59,6 +77,20 @@ def create_app(database: Path = DATABASE) -> FastAPI:
     """生命周期 指定数据库路径 注册路由"""
     app = FastAPI(title="Drama Studio", lifespan=lifespan)
     app.state.database = database
+
+    @app.middleware("http")
+    async def log_server_errors(request: Request, call_next):
+        try:
+            response = await call_next(request)
+        except Exception:
+            route = getattr(request.scope.get("route"), "path", "<unmatched>")
+            logger.exception("Unhandled request error method=%s route=%s", request.method, route)
+            raise
+        if response.status_code >= 500:
+            route = getattr(request.scope.get("route"), "path", "<unmatched>")
+            logger.error("Server error method=%s route=%s status=%s",
+                         request.method, route, response.status_code)
+        return response
     app.include_router(tasks.router)
     app.include_router(health.router)
     app.include_router(model_channels.router)

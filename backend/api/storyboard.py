@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -8,6 +9,26 @@ from backend.api.dependencies import DatabaseConnection
 from backend.services.storyboard import parse, references, sections
 
 router = APIRouter(prefix="/api/projects/{project_id}/storyboard")
+
+
+@router.post("", status_code=201)
+def create_block(project_id: int, db: DatabaseConnection):
+    row = db.execute("SELECT storyboard_content FROM project_documents WHERE project_id=?",
+                     (project_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "项目不存在")
+    source = row["storyboard_content"].rstrip()
+    numbers = [int(match.group(1)) for _, heading, _ in sections(source)
+               if (match := re.search(r"区块\s*(\d+)", heading[1]))]
+    number = max(numbers, default=0) + 1
+    title = f"区块{number}（手动新增）"
+    addition = f"## {title}\n"
+    updated = f"{source}\n\n{addition}" if source else addition
+    position = sum(1 for _ in sections(updated)) - 1
+    with db:
+        db.execute("UPDATE project_documents SET storyboard_content=? WHERE project_id=?",
+                   (updated, project_id))
+    return {"position": position, "title": title}
 
 
 @router.get("")

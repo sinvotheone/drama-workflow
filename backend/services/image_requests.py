@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import logging
 import re
 import socket
 import sqlite3
@@ -17,6 +18,10 @@ from backend.db.database import connect
 from backend.db.model_channels import get_connection_settings
 from backend.protocols.base import Connection, ImageParams, ImageProtocol
 from backend.protocols.registry import IMAGE_PROTOCOLS
+from backend.services.app_logging import get_logger
+
+
+logger = get_logger(__name__)
 
 
 def image_channel(db: sqlite3.Connection, channel_id: int) -> tuple[ImageProtocol, Connection]:
@@ -218,13 +223,14 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
             claimed = db.execute("""
                 UPDATE assets SET status = 'generating', updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND status = 'queued'
-                RETURNING name, variant, asset_code, asset_type
+                RETURNING name, variant, asset_code, asset_type, project_id
             """, (asset_id,)).fetchone()
             if claimed is None:
                 db.execute("UPDATE image_tasks SET status='cancelled' WHERE id=?", (task,))
                 return
         paths: list[str] = []
         error = None
+        failure = None
         try:
             if refs:
                 params = replace(params, reference_images=read_references(folder, refs))
@@ -243,18 +249,25 @@ def generate_one(database: Path, folder: Path, protocol: ImageProtocol, connecti
                         raise
             if len(paths) < params.n:
                 error = f"请求生成 {params.n} 张，仅保存 {len(paths)} 张。请核对渠道响应和计费记录后再重试"
-        except httpx.HTTPStatusError as exc:
-            error = f"渠道或图片下载请求失败（HTTP {exc.response.status_code}）"
-        except httpx.TimeoutException:
-            error = "请求超时，请先核对渠道记录，避免重复计费"
-        except (httpx.HTTPError, socket.gaierror):
-            error = "无法连接渠道或图片下载地址"
-        except OSError:
-            error = "保存图片失败，请检查项目目录和磁盘空间"
-        except ValueError as exc:
-            error = str(exc) if type(exc) is ValueError else "图片响应无效"
-        except Exception:
-            error = "图片处理失败，请检查渠道配置和响应格式"
+        except Exception as exc:
+            failure = exc
+            if isinstance(exc, httpx.HTTPStatusError):
+                error = f"渠道或图片下载请求失败（HTTP {exc.response.status_code}）"
+            elif isinstance(exc, httpx.TimeoutException):
+                error = "请求超时，请先核对渠道记录，避免重复计费"
+            elif isinstance(exc, (httpx.HTTPError, socket.gaierror)):
+                error = "无法连接渠道或图片下载地址"
+            elif isinstance(exc, OSError):
+                error = "保存图片失败，请检查项目目录和磁盘空间"
+            elif isinstance(exc, ValueError):
+                error = str(exc) if type(exc) is ValueError else "图片响应无效"
+            else:
+                error = "图片处理失败，请检查渠道配置和响应格式"
+        if error:
+            detail = "图片响应无效" if isinstance(failure, ValueError) else error
+            logger.log(logging.ERROR if failure else logging.WARNING,
+                       "Image task failed task_id=%s project_id=%s asset_id=%s detail=%s",
+                       task, claimed["project_id"], asset_id, detail, exc_info=failure)
         path = paths[-1] if paths else None
         with _image_write, db:
             db.execute("UPDATE image_tasks SET status=?,error=?,image_path=? WHERE id=?",

@@ -67,6 +67,24 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(third["refs"][0]["ids"], [2])
         self.assertEqual(third["refs"][1]["ids"], [])
 
+    def test_create_empty_manual_block_and_edit_it(self):
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, 201)
+        created = response.json()
+        self.assertEqual(created, {"position": 3, "title": "区块4（手动新增）"})
+        block = self.client.get(self.url).json()["blocks"][created["position"]]
+        self.assertEqual(block["content"], "")
+        self.assertEqual(block["refs"], [])
+        prompt = "人物：小林（冬衣）\n【镜头1｜S1｜2秒】\n动作：走进房间。"
+        self.client.put(self.url + f"/{created['position']}/prompt", json={"content": prompt}).raise_for_status()
+        block = self.client.get(self.url).json()["blocks"][created["position"]]
+        self.assertEqual(block["content"], prompt)
+        self.assertEqual(block["refs"][0]["ids"], [2])
+
+    def test_create_block_for_missing_project(self):
+        response = self.client.post("/api/projects/999/storyboard")
+        self.assertEqual(response.status_code, 404)
+
     def test_multi_select_ignore_reset_and_isolation(self):
         url = self.url + "/0/reference"
         def save(ids):
